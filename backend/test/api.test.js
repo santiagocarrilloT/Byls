@@ -61,18 +61,49 @@ test('autenticación con usuarios en MongoDB', async () => {
   const guardado = await db.collection('usuarios').findOne({ email: 'ana@correo.com' });
   assert.ok(guardado.password_hash.startsWith('$2'), 'la contraseña se guarda cifrada');
 
-  // recuperar contraseña: el código sale en consola; aquí lo forzamos conocido
-  assert.equal((await api('POST', '/auth/recuperar', { email: 'ana@correo.com' }, null)).status, 200);
-  const bcrypt = require('bcryptjs');
-  await db.collection('usuarios').updateOne({ email: 'ana@correo.com' }, { $set: { codigo_recuperacion_hash: await bcrypt.hash('123456', 4) } });
-  assert.equal((await api('POST', '/auth/verificar-codigo', { email: 'ana@correo.com', codigo: '000000' }, null)).status, 400);
-  const v = await api('POST', '/auth/verificar-codigo', { email: 'ana@correo.com', codigo: '123456' }, null);
-  assert.equal(v.status, 200);
-  assert.equal((await api('POST', '/auth/cambiar-password', { nueva: 'nueva123' }, v.json.token)).status, 200);
+  // Cambiar contraseña sigue requiriendo una sesión obtenida por login.
+  assert.equal((await api('POST', '/auth/cambiar-password', { nueva: 'nueva123' }, login.json.token)).status, 200);
   assert.equal((await api('POST', '/auth/login', { email: 'ana@correo.com', password: 'nueva123' }, null)).status, 200);
-  assert.equal((await api('POST', '/auth/verificar-codigo', { email: 'ana@correo.com', codigo: '123456' }, null)).status, 400, 'el código es de un solo uso');
 
   TOKEN_OTRO = (await api('POST', '/auth/registro', { email: 'otro@correo.com', password: 'secreta2' }, null)).json.token;
+});
+
+test('BYLS-H02: recuperación deshabilitada, sin enumeración ni sesiones con códigos legados', async () => {
+  const usuarios = getDb().collection('usuarios');
+  const usuario = await usuarios.findOne({ email: 'ana@correo.com' });
+  const desconocido = await api('POST', '/auth/recuperar', { email: 'inexistente@correo.com' }, null);
+  assert.equal(desconocido.status, 503);
+  assert.deepEqual(await api('POST', '/auth/recuperar', { email: usuario.email }, null), desconocido);
+  const hashLegado = await require('bcryptjs').hash('123456', 4);
+  try {
+    // Vigente, vencido y consumido: ninguno puede activar el flujo antiguo.
+    for (const expira of [new Date(Date.now() + 60000), new Date(0), null]) {
+      await usuarios.updateOne({ _id: usuario._id }, { $set: {
+        codigo_recuperacion_hash: expira ? hashLegado : null,
+        codigo_recuperacion_expira: expira,
+      } });
+      const antes = await usuarios.findOne({ _id: usuario._id });
+      assert.deepEqual(await api('POST', '/auth/recuperar', { email: usuario.email }, null), desconocido);
+      for (const codigo of ['incorrecto', '123456', '', null]) {
+        assert.deepEqual(await api('POST', '/auth/verificar-codigo', { email: usuario.email, codigo }, null), desconocido);
+      }
+      // Reutilización, más de cinco intentos y verificaciones simultáneas.
+      const respuestas = await Promise.all(Array.from({ length: 10 }, () =>
+        api('POST', '/auth/verificar-codigo', { email: usuario.email, codigo: '123456' }, null)));
+      for (const r of respuestas) assert.deepEqual(r, desconocido);
+      assert.deepEqual(await usuarios.findOne({ _id: usuario._id }), antes);
+    }
+    assert.deepEqual(await api('POST', '/auth/verificar-codigo', { email: 'inexistente@correo.com', codigo: '123456' }, null), desconocido);
+    assert.equal((await api('GET', '/cuentas', null, '123456')).status, 401);
+    assert.equal((await api('POST', '/auth/cambiar-password', { nueva: 'no-aplicada' }, '123456')).status, 401);
+    assert.equal((await usuarios.findOne({ _id: usuario._id })).password_hash, usuario.password_hash);
+    assert.equal((await api('POST', '/auth/login', { email: usuario.email, password: 'nueva123' }, null)).status, 200);
+  } finally {
+    await usuarios.updateOne({ _id: usuario._id }, { $set: {
+      codigo_recuperacion_hash: usuario.codigo_recuperacion_hash,
+      codigo_recuperacion_expira: usuario.codigo_recuperacion_expira,
+    } });
+  }
 });
 
 test('BYLS-C01: la carga global está prohibida y los rechazos no alteran MongoDB', async () => {

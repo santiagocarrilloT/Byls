@@ -1,6 +1,5 @@
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
 
 class ResetPass extends StatefulWidget {
@@ -134,7 +133,7 @@ class _DatosState extends State<Datos> {
           const Align(
             alignment: Alignment.centerLeft, // Alinea el texto a la izquierda
             child: Text(
-              'Ingresa tu correo, enviaremos un código de verificación',
+              AuthController.recuperacionNoDisponible,
               style: TextStyle(color: Colors.white),
             ),
           ),
@@ -142,6 +141,7 @@ class _DatosState extends State<Datos> {
             height: 8,
           ),
           TextFormField(
+            enabled: false,
             controller: emailController,
             keyboardType: TextInputType.emailAddress,
             style: const TextStyle(color: Colors.white),
@@ -191,30 +191,13 @@ class Botones extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final authController = Provider.of<AuthController>(context);
     return Column(
       children: [
         SizedBox(
           width: double.infinity,
           height: 50,
           child: ElevatedButton(
-            onPressed: () async {
-              try {
-                await authController.resetPasswordCt(emailController.text);
-                showValidateOTP(context, emailController.text);
-              } catch (error) {
-                //onError(error.toString());
-                final String capturaError = error.toString();
-
-                if (capturaError.contains('Password recovery required email')) {
-                  return onError('Por favor, ingrese el correo');
-                }
-                if (capturaError.contains('User not found')) {
-                  return onError('Correo no válido');
-                }
-                return onError(capturaError.replaceFirst('Exception: ', ''));
-              }
-            },
+            onPressed: null,
             style: ButtonStyle(
                 backgroundColor:
                     WidgetStateProperty.all<Color>(const Color(0xFFFF8A65))),
@@ -231,77 +214,6 @@ class Botones extends StatelessWidget {
       ],
     );
   }
-}
-
-showValidateOTP(BuildContext context, String email) {
-  final codeOtp = TextEditingController();
-  final authController = Provider.of<AuthController>(context, listen: false);
-
-  Widget cancelButton = ElevatedButton(
-    style: ButtonStyle(
-      backgroundColor: WidgetStateProperty.all<Color>(Colors.grey),
-      shape: WidgetStateProperty.all(
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-    ),
-    onPressed: () async {
-      Navigator.of(context).pop();
-    },
-    child: const Text("Cancelar"),
-  );
-
-  Widget continueButton = ElevatedButton(
-    style: ButtonStyle(
-      backgroundColor: WidgetStateProperty.all<Color>(Colors.green),
-      shape: WidgetStateProperty.all(
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-    ),
-    onPressed: () async {
-      if (codeOtp.text.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Por favor ingrese un código')));
-        return;
-      } else {
-        final response = await authController.verifyOTPandChangePassword(
-          codeOtp.text,
-          email,
-        );
-
-        if (response) {
-          context.go('/newPass');
-        } else {
-          alertaPreventiva('Código incorrecto');
-        }
-      }
-    },
-    child: const Text("Ingresar"),
-  );
-
-  showDialog(
-    context: context,
-    builder: (BuildContext context) {
-      return AlertDialog(
-        title: const Text("Ingresar código de verificación"),
-        content: TextFormField(
-          controller: codeOtp,
-          decoration: const InputDecoration(
-            hintText: 'Código verificación',
-            hintStyle: TextStyle(color: Colors.grey),
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          cancelButton,
-          continueButton,
-        ],
-      );
-    },
-  );
 }
 
 class Fondo extends StatelessWidget {

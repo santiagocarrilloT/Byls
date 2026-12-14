@@ -6,6 +6,9 @@ import 'package:byls_app/services/sesion.dart';
 // Antes usaba Supabase Auth; ahora los usuarios viven en MongoDB (colección
 // "usuarios") y el backend entrega un token JWT.
 class AuthController {
+  static const String recuperacionNoDisponible =
+      'La recuperación de contraseña no está disponible: falta un canal de entrega verificado.';
+
   Future<void> signInCt(String email, String password) async {
     final r = await ApiService.post(
         '/auth/login', {'email': email.trim(), 'password': password});
@@ -27,24 +30,14 @@ class AuthController {
     await Sesion.cerrar();
   }
 
-  // Genera un código de recuperación de 6 dígitos. Como no hay servicio de
-  // correo, el código aparece en la consola del backend (terminal de npm run dev).
+  // BYLS-H02: deshabilitado hasta contar con un canal verificado. No enviar
+  // credenciales ni aceptar respuestas de recuperación como sesiones normales.
   Future<void> resetPasswordCt(String email) async {
-    await ApiService.post('/auth/recuperar', {'email': email.trim()});
+    throw ApiException(503, recuperacionNoDisponible);
   }
 
-  // Verifica el código y deja la sesión iniciada para poder cambiar la contraseña.
   Future<bool> verifyOTPandChangePassword(String otp, String email) async {
-    try {
-      final r = await ApiService.post('/auth/verificar-codigo',
-          {'email': email.trim(), 'codigo': otp.trim()});
-      await Sesion.guardar(r['token'], r['usuario']);
-      await SyncService.iniciar();
-      return true;
-    } on ApiException catch (e) {
-      if (e.status == 400) return false;
-      rethrow;
-    }
+    throw ApiException(503, recuperacionNoDisponible);
   }
 
   Future<void> updatePasswordCt(String newPassword) async {

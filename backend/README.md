@@ -1,8 +1,9 @@
 # Byls · Backend MongoDB
 
 API REST en Node.js + Express sobre MongoDB Atlas (base de datos `finanzas`).
-La app de Flutter ya **no usa Supabase para nada**: los datos y también el login
-(registro, inicio de sesión, recuperar contraseña) pasan por esta API y viven en MongoDB.
+La app de Flutter ya **no usa Supabase para nada**: los datos, el registro y el inicio
+de sesión pasan por esta API y viven en MongoDB. La recuperación está temporalmente
+deshabilitada hasta disponer de un canal de entrega verificado.
 
 ```
 Flutter (lib/services/api_service.dart)  ──HTTP──►  backend (Express)  ──►  MongoDB Atlas "finanzas"
@@ -267,21 +268,62 @@ un token JWT que la app guarda en el dispositivo y envía en `Authorization: Bea
 | `POST /api/auth/registro` `{ email, password }` | Crea el usuario y devuelve `{ token, usuario }` |
 | `POST /api/auth/login` `{ email, password }` | Inicia sesión |
 | `GET /api/auth/yo` | Valida el token guardado |
-| `POST /api/auth/recuperar` `{ email }` | Genera un código de 6 dígitos (15 min). **Sale en la consola del backend**, porque no hay servicio de correo configurado |
-| `POST /api/auth/verificar-codigo` `{ email, codigo }` | Inicia sesión con el código |
+| `POST /api/auth/recuperar` `{ email }` | Deshabilitado: `503`, sin generar ni entregar códigos |
+| `POST /api/auth/verificar-codigo` `{ email, codigo }` | Deshabilitado: `503`, nunca inicia sesión |
 | `POST /api/auth/cambiar-password` `{ nueva }` | Cambia la contraseña (requiere sesión) |
+
+### Recuperación: mitigación temporal BYLS-H02
+
+No existe infraestructura de entrega de correo ni un estado de correo verificado
+en los usuarios actuales. No se añadieron proveedores, dependencias ni variables
+de configuración nuevas. Los dos endpoints devuelven el mismo `503` y mensaje,
+sin distinguir cuentas existentes, validar códigos, consultar MongoDB o emitir JWT.
+Flutter informa esta indisponibilidad, deshabilita el formulario y tampoco acepta
+el contrato antiguo `{ token, usuario }` como resultado de verificar un código.
+
+Los campos legados `codigo_recuperacion_hash` y `codigo_recuperacion_expira` se
+conservan por compatibilidad, pero se ignoran incluso si contienen un código vigente.
+No se modifican datos existentes. No hay intentos de verificación aceptados; por eso
+esta mitigación no implementa un contador de intentos ni un restablecimiento completo.
+
+Antes de habilitar el flujo será necesario:
+
+- Aprobar e integrar un canal de entrega confiable y verificar la titularidad del
+  destino, incluyendo un procedimiento para usuarios existentes sin correo verificado.
+- Generar credenciales criptográficas de vigencia limitada, almacenar solo su hash
+  y aplicar límites persistentes de solicitudes e intentos, sin enumeración de cuentas.
+- Usar una autorización exclusiva de restablecimiento que no permita acceso financiero;
+  consumirla atómicamente al cambiar la contraseña, impedir carreras y reutilización.
+- Invalidar los códigos legados y probar entrega, vencimiento, concurrencia, consumo
+  y aislamiento de la autorización en un entorno desechable antes de habilitarlo.
+
+La mitigación no revoca JWT de sesión emitidos anteriormente por el flujo antiguo:
+son indistinguibles de otras sesiones con el contrato existente. No se implementó
+revocación global ni se alteró el login, el registro o el cambio autenticado de contraseña.
 
 `AUTH_PROVIDER=firebase` queda disponible si luego quieren cumplir RF-01 al pie de la letra
 (requiere `firebase-admin` y credenciales de aplicación por defecto). `AUTH_PROVIDER=dev` solo
 para pruebas locales: confía en el header `x-user-id` y no valida nada.
 
 ## Pruebas
+Las comprobaciones de handlers con dobles pueden ejecutarse sin MongoDB,
+dependencias instaladas, archivo `.env` ni red:
+```bash
+cd backend
+node --test test/recovery-disabled.test.js
+```
+No validan el enrutamiento HTTP ni la criptografía JWT real. La suite de integración
+completa incluye pruebas de códigos legados, concurrencia y acceso financiero; usa
+`dropDatabase()` y solo debe ejecutarse después de verificar que el servidor y la
+base de datos son inequívocamente aislados y desechables. El nombre que contiene
+`test`, por sí solo, no garantiza ese aislamiento.
+
 Necesitan un MongoDB local con replica set (las sesiones transaccionales lo exigen):
 ```bash
 MONGODB_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" MONGODB_DB=finanzas_test npm test
 ```
-- `MONGODB_DB` debe contener `test`: el arranque de las pruebas lo verifica para no tocar datos
-  reales.
+- `MONGODB_DB` debe contener `test`: es una comprobación adicional del arranque,
+  no una garantía de aislamiento del servidor.
 - Las pruebas fuerzan `REDIS_URL=""` (sin caché) y levantan un stub HTTP local para
   `FRANKFURTER_API_URL`, así que no necesitan ni Redis ni internet.
 - `npm test` corre `node --test test/*.test.js` (runner nativo de Node, sin frameworks extra).
