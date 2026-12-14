@@ -7,6 +7,7 @@ class CuentaController {
     String iconoCategoria,
     String tipoMoneda, {
     String tipoCuenta = 'banco', // tarjeta | banco | efectivo | billetera
+    String? idLocal, // reintentos offline: el backend no duplica la cuenta
   }) async {
     await ApiService.post('/cuentas', {
       'nombre_cuenta': nombre,
@@ -14,6 +15,7 @@ class CuentaController {
       'moneda': tipoMoneda,
       'icono_cuenta': iconoCategoria,
       'tipo_cuenta': tipoCuenta,
+      if (idLocal != null) 'id_local': idLocal,
     });
   }
 

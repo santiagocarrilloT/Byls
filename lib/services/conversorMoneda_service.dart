@@ -1,26 +1,20 @@
+import 'package:byls_app/services/api_service.dart';
 import 'package:byls_app/services/exchange_rate.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 
+/// Obtiene la tasa de cambio desde el backend (`GET /tasas-cambio` con
+/// `actualizar=true`), que consulta Frankfurter (gratis, sin clave) y la
+/// cachea en MongoDB.
+///
+/// La app no guarda credenciales de terceros: solo pide la tasa con su token
+/// de sesión y el backend resuelve el proveedor.
 class ConversorService {
-  static const String apiKey = '329959b7c648ffd75dca46ae70fadc1f';
-  static const String apiUrl = 'http://apilayer.net/api/live';
-
   Future<ExchangeRate> getChangeRate(String from, String to) async {
-    final url =
-        '$apiUrl?access_key=$apiKey&currencies=$to&source=$from&format=1';
+    final datos = await ApiService.get('/tasas-cambio', query: {
+      'moneda_origen': from,
+      'moneda_destino': to,
+      'actualizar': 'true',
+    }) as Map<String, dynamic>;
 
-    final response = await http.get(Uri.parse(url));
-
-    if (response.statusCode == 200) {
-      final jsonResponse = json.decode(response.body);
-      if (jsonResponse['success']) {
-        return ExchangeRate.fromJson(jsonResponse, from, to);
-      } else {
-        throw Exception('Error: ${jsonResponse['error']['info']}');
-      }
-    } else {
-      throw Exception('Failed to load exchange rate');
-    }
+    return ExchangeRate.fromJson(datos, from, to);
   }
 }

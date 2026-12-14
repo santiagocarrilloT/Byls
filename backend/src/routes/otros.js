@@ -4,6 +4,7 @@ const { Int32 } = require('mongodb');
 const { getDb } = require('../db');
 const { HttpError, dec, oid, fecha, moneda, serializar, ah } = require('../utils');
 const { preferencias } = require('../movimientos');
+const { cachear, clave, invalidar } = require('../cache');
 
 // ---------------- notificaciones ----------------
 const notificaciones = express.Router();
@@ -62,32 +63,100 @@ prefs.put('/', ah(async (req, res) => {
     actualizado_en: new Date(),
   };
   await getDb().collection('preferencias_usuario').updateOne({ uid: req.uid }, { $set: doc }, { upsert: true });
+  // moneda_principal y umbral_* alimentan reportes cacheados (saldo-diario / gastos-hormiga).
+  await invalidar('rep', req.uid);
   res.json(serializar(doc));
 }));
 
 // ---------------- tasas_cambio (pública para todos los usuarios) ----------------
 const tasas = express.Router();
 const tc = () => getDb().collection('tasas_cambio');
+const TTL_TASAS = 60 * 60; // RF-28: tasas de cambio 1 h
+const TIMEOUT_API_TASAS = 5000;
 
-// GET /api/tasas-cambio ?moneda_origen=USD&moneda_destino=COP -> la más reciente; sin filtros, las últimas 100
+/**
+ * Consulta la API externa de tasas (Frankfurter, gratis y sin clave).
+ * Endpoint: GET {FRANKFURTER_API_URL}/rate/{origen}/{destino} -> { rate }.
+ * FRANKFURTER_API_URL permite apuntar a un stub en las pruebas.
+ */
+async function consultarFrankfurter(origen, destino) {
+  const base = (process.env.FRANKFURTER_API_URL || 'https://api.frankfurter.dev/v2').replace(/\/+$/, '');
+  const url = `${base}/rate/${encodeURIComponent(origen)}/${encodeURIComponent(destino)}`;
+
+  const control = new AbortController();
+  const timer = setTimeout(() => control.abort(), TIMEOUT_API_TASAS);
+  try {
+    const r = await fetch(url, { signal: control.signal });
+    if (!r.ok) throw new HttpError(502, `La API de tasas respondió ${r.status}`);
+    const json = await r.json();
+    // Frankfurter devuelve { date, base, quote, rate }; en error, { message }.
+    const tasa = Number(json.rate);
+    if (!Number.isFinite(tasa) || tasa <= 0) {
+      throw new HttpError(502, `La API no devolvió una tasa válida para ${origen}->${destino}`);
+    }
+    return tasa;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    if (e.name === 'AbortError') throw new HttpError(504, 'La API de tasas no respondió a tiempo');
+    throw new HttpError(502, `No se pudo consultar la API de tasas: ${e.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Upsert de la tasa del día (el índice único es por origen, destino y fecha). */
+async function guardarTasa(origen, destino, tasa, fuente, base = new Date()) {
+  const f = new Date(base);
+  f.setUTCHours(0, 0, 0, 0); // una tasa por día
+  const doc = { moneda_origen: origen, moneda_destino: destino, tasa: dec(tasa), fecha: f, fuente };
+  await tc().updateOne({ moneda_origen: origen, moneda_destino: destino, fecha: f }, { $set: doc }, { upsert: true });
+  await invalidar('tasas'); // contador global: las tasas son públicas, sin uid
+  return doc;
+}
+
+// GET /api/tasas-cambio ?moneda_origen=USD&moneda_destino=COP[&actualizar=true]
+//   -> la más reciente; sin filtros, las últimas 100.
+// Con actualizar=true consulta la API externa, hace upsert de la tasa del día
+// y devuelve esa. Si la API falla pero hay una tasa previa, devuelve la previa.
 tasas.get('/', ah(async (req, res) => {
   const { moneda_origen: o, moneda_destino: d } = req.query;
+  const actualizar = req.query.actualizar === 'true';
+  if (actualizar && !(o && d)) throw new HttpError(400, 'actualizar=true requiere moneda_origen y moneda_destino');
   if (o && d) {
-    const t = await tc().findOne({ moneda_origen: moneda(o), moneda_destino: moneda(d) }, { sort: { fecha: -1 } });
-    if (!t) throw new HttpError(404, `No hay tasa ${o}->${d}`);
-    return res.json(serializar(t));
+    const origen = moneda(o);
+    const destino = moneda(d);
+    // Mismo par: la API externa no cotiza USD->USD y no hay nada que guardar.
+    if (origen === destino) {
+      return res.json({ moneda_origen: origen, moneda_destino: destino, tasa: 1, fecha: new Date().toISOString(), fuente: 'identidad' });
+    }
+    if (actualizar) {
+      let tasa;
+      try {
+        tasa = await consultarFrankfurter(origen, destino);
+      } catch (e) {
+        const previa = await tc().findOne({ moneda_origen: origen, moneda_destino: destino }, { sort: { fecha: -1 } });
+        if (previa) return res.json(serializar(previa));
+        throw e;
+      }
+      return res.json(serializar(await guardarTasa(origen, destino, tasa, 'frankfurter')));
+    }
+    const k = await clave('tasas', null, `${origen}:${destino}`);
+    const t = await cachear(k, TTL_TASAS, async () => {
+      const encontrada = await tc().findOne({ moneda_origen: origen, moneda_destino: destino }, { sort: { fecha: -1 } });
+      if (!encontrada) throw new HttpError(404, `No hay tasa ${origen}->${destino}`);
+      return serializar(encontrada);
+    });
+    return res.json(t);
   }
-  res.json(serializar(await tc().find({}).sort({ fecha: -1 }).limit(100).toArray()));
+  const k = await clave('tasas', null, 'ultimas');
+  res.json(await cachear(k, TTL_TASAS, async () => serializar(await tc().find({}).sort({ fecha: -1 }).limit(100).toArray())));
 }));
 
 // POST /api/tasas-cambio { moneda_origen, moneda_destino, tasa, fecha?, fuente? }
-// Upsert por (origen, destino, fecha): el índice único evita duplicados.
+// Carga manual. Upsert por (origen, destino, fecha): el índice único evita duplicados.
 tasas.post('/', ah(async (req, res) => {
   const b = req.body;
-  const f = fecha(b.fecha);
-  f.setUTCHours(0, 0, 0, 0); // una tasa por día
-  const doc = { moneda_origen: moneda(b.moneda_origen), moneda_destino: moneda(b.moneda_destino), tasa: dec(b.tasa), fecha: f, fuente: String(b.fuente || 'manual') };
-  await tc().updateOne({ moneda_origen: doc.moneda_origen, moneda_destino: doc.moneda_destino, fecha: f }, { $set: doc }, { upsert: true });
+  const doc = await guardarTasa(moneda(b.moneda_origen), moneda(b.moneda_destino), b.tasa, String(b.fuente || 'manual'), fecha(b.fecha));
   res.status(201).json(serializar(doc));
 }));
 

@@ -8,13 +8,15 @@ class TransferenciaController {
       String idCuentaDestino,
       double cantidad,
       String descripcion,
-      DateTime fechaTransferencia) async {
+      DateTime fechaTransferencia,
+      {String? idLocal}) async {
     await ApiService.post('/transferencias', {
       'cuenta_origen_id': idCuentaOrigen,
       'cuenta_destino_id': idCuentaDestino,
       'monto': cantidad,
       'descripcion': descripcion,
       'fecha': fechaTransferencia.toUtc().toIso8601String(),
+      if (idLocal != null) 'id_local': idLocal,
     });
   }
 

@@ -34,20 +34,43 @@ class CategoriasusuarioModel {
 
   // Categorías creadas por el usuario (las del sistema ya vienen fijas en
   // lib/models/categorias.dart, por eso se piden con solo_usuario=true).
-  static Future<List<CategoriasusuarioModel>> getCategorias([String? userId]) async {
-    final List<dynamic> categorias = await ApiService.get('/categorias', query: {'solo_usuario': 'true'});
-    return categorias.map((item) => CategoriasusuarioModel.fromMap(item)).toList();
+  static Future<List<CategoriasusuarioModel>> getCategorias(
+      [String? userId]) async {
+    final List<dynamic> categorias =
+        await ApiService.get('/categorias', query: {'solo_usuario': 'true'});
+    return categorias
+        .map((item) => CategoriasusuarioModel.fromMap(item))
+        .toList();
+  }
+
+  // Categorías del usuario + del sistema de un tipo ('gasto' | 'ingreso'),
+  // con su ObjectId real. Es la fuente para dropdowns que deben enviar el id
+  // al backend (filtro RF-12, límites por categoría de presupuestos): las
+  // listas fijas de categorias.dart tienen ids int que el backend rechaza.
+  static Future<List<CategoriasusuarioModel>> getCategoriasPorTipo(
+      String tipo) async {
+    final List<dynamic> categorias = await ApiService.get('/categorias',
+        query: {'tipo': tipo.toLowerCase()});
+    return categorias
+        .map((item) => CategoriasusuarioModel.fromMap(item))
+        .toList();
   }
 
   // nombre -> color
-  static Future<Map<String, String>> getCategoriasNombre([String? userId]) async {
+  static Future<Map<String, String>> getCategoriasNombre(
+      [String? userId]) async {
     final categorias = await getCategorias();
-    return {for (var cat in categorias) cat.nombreCategoria: cat.colorCategoria};
+    return {
+      for (var cat in categorias) cat.nombreCategoria: cat.colorCategoria
+    };
   }
 
   // nombre -> icono
-  static Future<Map<String, String>> getCategoriasIcono([String? userId]) async {
+  static Future<Map<String, String>> getCategoriasIcono(
+      [String? userId]) async {
     final categorias = await getCategorias();
-    return {for (var cat in categorias) cat.nombreCategoria: cat.iconoCategoria};
+    return {
+      for (var cat in categorias) cat.nombreCategoria: cat.iconoCategoria
+    };
   }
 }

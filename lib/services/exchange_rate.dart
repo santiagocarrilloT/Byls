@@ -9,13 +9,13 @@ class ExchangeRate {
     required this.cantidad,
   });
 
+  /// Formato del backend: { moneda_origen, moneda_destino, tasa, ... }.
   factory ExchangeRate.fromJson(
       Map<String, dynamic> json, String from, String to) {
-    final String key = '${from}${to}';
     return ExchangeRate(
       divisaActual: from,
       divisaNueva: to,
-      cantidad: json['quotes'][key].toDouble(),
+      cantidad: (json['tasa'] as num).toDouble(),
     );
   }
 }

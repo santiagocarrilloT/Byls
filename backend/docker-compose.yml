@@ -1,0 +1,24 @@
+# Redis para la caché opcional del backend (RF-28).
+# La API sigue funcionando sin este contenedor: solo deja de cachear.
+#
+#   docker compose up -d      # levantar
+#   docker compose down       # detener
+#   docker compose down -v    # detener y borrar los datos de la caché
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: byls-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    # AOF para sobrevivir reinicios; LRU acota las claves viejas de versiones anteriores.
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - byls-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  byls-redis-data: {}

@@ -5,7 +5,6 @@ import 'package:flutter/rendering.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:auto_size_text/auto_size_text.dart';
 
 class ProfileView extends StatefulWidget {
   const ProfileView({super.key});
@@ -76,6 +75,17 @@ class _ProfileViewState extends State<ProfileView> {
                   physics: const BouncingScrollPhysics(),
                   children: [
                     ListTile(
+                      leading: const Icon(Icons.account_balance_wallet_outlined,
+                          color: Colors.white),
+                      title: const Text(
+                        "Presupuestos",
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      onTap: () {
+                        context.push('/presupuestos');
+                      },
+                    ),
+                    ListTile(
                       leading: const Icon(Icons.settings, color: Colors.white),
                       title: const Text(
                         "Ajustes",
@@ -98,8 +108,8 @@ class _ProfileViewState extends State<ProfileView> {
                       },
                     ),
                     ListTile(
-                      leading: const Icon(Icons.receipt_long,
-                          color: Colors.white),
+                      leading:
+                          const Icon(Icons.receipt_long, color: Colors.white),
                       title: const Text(
                         "Privacidad",
                         style: TextStyle(color: Colors.white),

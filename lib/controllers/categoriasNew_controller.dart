@@ -3,7 +3,9 @@ import 'package:byls_app/services/sesion.dart';
 
 class AuthController {
   // Inserta una nueva categoría del usuario en la colección "categorias"
-  Future<void> insertarCategoria(String nombre, String color, String tipo, String icono) async {
+  Future<void> insertarCategoria(
+      String nombre, String color, String tipo, String icono,
+      {String? idLocal}) async {
     final user = Sesion.usuario;
     if (user == null) {
       throw Exception("Usuario no autenticado");
@@ -15,6 +17,7 @@ class AuthController {
         'color_categoria': color,
         'tipo_categoria': tipo.toLowerCase(),
         'icono_categoria': icono,
+        if (idLocal != null) 'id_local': idLocal,
       });
     } catch (e) {
       throw Exception('Error al guardar la categoría: $e');

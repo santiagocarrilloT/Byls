@@ -1,7 +1,7 @@
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/totalCuentas_model.dart';
-import 'package:byls_app/models/transacciones_model.dart';
+import 'package:byls_app/services/api_service.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -22,8 +22,23 @@ class _ReportsUserState extends State<ReportsUser> {
   List<SaldoFecha> saldosPositivos = [];
   List<SaldoFecha> saldosNegativos = [];
 
-  List<IncomeModel> dataTransacciones = [];
-  List<double> transaccionesSuma = [0, 0];
+  // Resumen del periodo desde GET /reportes/resumen (montos en monto_base,
+  // es decir en la moneda principal). Reemplaza la suma que antes se hacía
+  // en Dart mezclando monedas de cuentas distintas.
+  ResumenReporte? resumen;
+  String monedaBase = '';
+  // Pastel real por cuenta (GET /reportes/por-cuenta, RF-24).
+  List<CuentaReporte> cuentasReporte = [];
+
+  static const List<Color> _coloresCuentas = [
+    Color(0xFF2196F3),
+    Color(0xFF4CAF50),
+    Color(0xFFF44336),
+    Color(0xFFFF9800),
+    Color(0xFF9C27B0),
+    Color(0xFF00BCD4),
+    Color(0xFFE91E63),
+  ];
 
   bool habilitarSaldoPos = false;
   List<double> saldoCuentasPositivo = [
@@ -49,13 +64,11 @@ class _ReportsUserState extends State<ReportsUser> {
     super.initState();
     fetchTotalCuentas();
 
-    if (fechaResumen != null) {
-      fetchTransacciones(fechaResumen!);
-      rangoFechasResumen();
-    } else {
-      fetchTransacciones('Mes');
-      rangoFechasResumen();
-    }
+    final periodo = fechaResumen ?? 'Mes';
+    fetchResumen(periodo);
+    fetchPorCuenta(periodo);
+    fetchMonedaBase();
+    rangoFechasResumen();
   }
 
   Future<void> fetchTotalCuentas() async {
@@ -86,29 +99,48 @@ class _ReportsUserState extends State<ReportsUser> {
     });
   }
 
-  // Función para las transacciones totales
-  void fetchTransacciones(String fechaResumen) async {
+  // Resumen del periodo calculado en el backend (RF-24): ingresos, gastos y
+  // balance ya convertidos a la moneda principal (monto_base).
+  Future<void> fetchResumen(String periodo) async {
     try {
-      List<IncomeModel> transacciones =
-          await IncomeModel.getTransaccionesFiltradasPorPeriodo(fechaResumen);
-
+      final datos = await ApiService.get('/reportes/resumen',
+          query: {'periodo': periodo});
       setState(() {
-        dataTransacciones = transacciones;
-        sumarTransacciones(dataTransacciones);
+        resumen = ResumenReporte.fromMap(datos as Map<String, dynamic>);
       });
     } catch (e) {
-      print('Error fetching transacciones: $e');
+      print('Error fetching resumen: $e');
     }
   }
 
-  // Función para sumar el total de las transacciones entre Ingresos y Egresos
-  void sumarTransacciones(List<IncomeModel> dataTransacciones) {
-    for (var transaccion in dataTransacciones) {
-      if (transaccion.tipoTransaccion == 'Ingreso') {
-        transaccionesSuma[0] += transaccion.cantidadTransaccion;
-      } else {
-        transaccionesSuma[1] += transaccion.cantidadTransaccion;
+  // /reportes/resumen no incluye la moneda: se toma de las preferencias para
+  // etiquetar los montos (que vienen en la moneda principal).
+  Future<void> fetchMonedaBase() async {
+    try {
+      final datos = await ApiService.get('/preferencias');
+      final moneda =
+          (datos as Map<String, dynamic>)['moneda_principal']?.toString();
+      if (mounted && moneda != null && moneda.isNotEmpty) {
+        setState(() => monedaBase = moneda);
       }
+    } catch (e) {
+      print('Error fetching moneda principal: $e');
+    }
+  }
+
+  // Resumen por cuenta que alimenta el pastel real (RF-24). Los montos vienen
+  // en la moneda principal (monto_base) junto con moneda_base.
+  Future<void> fetchPorCuenta(String periodo) async {
+    try {
+      final datos = await ApiService.get('/reportes/por-cuenta',
+          query: {'periodo': periodo});
+      setState(() {
+        cuentasReporte = (datos as List<dynamic>)
+            .map((d) => CuentaReporte.fromMap(d as Map<String, dynamic>))
+            .toList();
+      });
+    } catch (e) {
+      print('Error fetching reportes por cuenta: $e');
     }
   }
 
@@ -144,6 +176,18 @@ class _ReportsUserState extends State<ReportsUser> {
     widthPantalla = MediaQuery.of(context).size.width;
     return Scaffold(
       backgroundColor: const Color(0xFF04242C),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF044454),
+        title: const Text('Reportes', style: TextStyle(color: Colors.white)),
+        actions: [
+          IconButton(
+            icon:
+                const Icon(Icons.account_balance_outlined, color: Colors.white),
+            tooltip: 'Reportes financieros',
+            onPressed: () => context.push('/reportesFinancieros'),
+          ),
+        ],
+      ),
       body: SingleChildScrollView(
         child: Builder(builder: (context) {
           return Stack(
@@ -196,9 +240,12 @@ class _ReportsUserState extends State<ReportsUser> {
                                       child: SizedBox(
                                         width: 100,
                                         height: 100,
-                                        child: transaccionesSuma.isEmpty
+                                        child: resumen == null
                                             ? const Text('Aún no hay datos')
-                                            : _buildPieChart(transaccionesSuma),
+                                            : _buildPieChart([
+                                                resumen!.ingresos,
+                                                resumen!.gastos
+                                              ]),
                                       ),
                                     ),
                                   ],
@@ -230,12 +277,10 @@ class _ReportsUserState extends State<ReportsUser> {
                                       padding:
                                           const EdgeInsets.only(right: 11.0),
                                       child: Text(
-                                        transaccionesSuma.isEmpty
+                                        resumen == null
                                             ? 'Aún no hay datos'
                                             : 'Total:',
-                                        style: (transaccionesSuma[0] -
-                                                    transaccionesSuma[1]) >=
-                                                0
+                                        style: (resumen?.balance ?? 0) >= 0
                                             ? const TextStyle(
                                                 color: Colors.green)
                                             : const TextStyle(
@@ -259,9 +304,9 @@ class _ReportsUserState extends State<ReportsUser> {
                                       padding:
                                           const EdgeInsets.only(right: 11.0),
                                       child: Text(
-                                        transaccionesSuma.isEmpty
+                                        resumen == null
                                             ? '-'
-                                            : '\$${transaccionesSuma[0].toStringAsFixed(3)}',
+                                            : '\$${resumen!.ingresos.toStringAsFixed(2)} $monedaBase',
                                         style: const TextStyle(
                                             color: Colors.green),
                                       ),
@@ -270,9 +315,9 @@ class _ReportsUserState extends State<ReportsUser> {
                                       padding:
                                           const EdgeInsets.only(right: 11.0),
                                       child: Text(
-                                        transaccionesSuma.isEmpty
+                                        resumen == null
                                             ? '-'
-                                            : '\$-${transaccionesSuma[1].toStringAsFixed(3)}',
+                                            : '\$-${resumen!.gastos.toStringAsFixed(2)} $monedaBase',
                                         style:
                                             const TextStyle(color: Colors.red),
                                       ),
@@ -281,12 +326,10 @@ class _ReportsUserState extends State<ReportsUser> {
                                       padding:
                                           const EdgeInsets.only(right: 11.0),
                                       child: Text(
-                                        transaccionesSuma.isEmpty
+                                        resumen == null
                                             ? '-'
-                                            : '\$${(transaccionesSuma[0] - transaccionesSuma[1]).toStringAsFixed(3)}',
-                                        style: (transaccionesSuma[0] -
-                                                    transaccionesSuma[1]) >=
-                                                0
+                                            : '\$${resumen!.balance.toStringAsFixed(2)} $monedaBase',
+                                        style: (resumen?.balance ?? 0) >= 0
                                             ? const TextStyle(
                                                 color: Colors.green)
                                             : const TextStyle(
@@ -468,12 +511,12 @@ class _ReportsUserState extends State<ReportsUser> {
                       height: 20,
                     ),
 
-                    //Transacciones por cuenta (Gráfica de Pastel)
+                    //Transacciones por cuenta (Gráfica de Pastel real, RF-24)
                     ClipRRect(
                       borderRadius: BorderRadius.circular(16),
                       child: Container(
                         width: widthPantalla * 0.9,
-                        height: 190,
+                        height: 200,
                         color: const Color(0xFF044454),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment
@@ -493,56 +536,14 @@ class _ReportsUserState extends State<ReportsUser> {
                               ),
                             ),
                             Expanded(
-                              child: GestureDetector(
-                                onTap: () => context.go('/graficos'),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment
-                                      .center, // Centra verticalmente
-                                  children: [
-                                    const SizedBox(
-                                      width: 10,
-                                    ), // Espaciado izquierdo
-                                    const Padding(
-                                      padding: EdgeInsets.only(left: 10.0),
+                              child: cuentasReporte.isEmpty
+                                  ? const Center(
                                       child: Text(
-                                        'Toca para explorar\ningresos y egresos\nen detalle',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.white,
-                                        ),
+                                        'Aún no hay datos',
+                                        style: TextStyle(color: Colors.white),
                                       ),
-                                    ),
-                                    const Spacer(), // Empuja el gráfico hacia la derecha
-                                    SizedBox(
-                                      width: 100,
-                                      height: 100,
-                                      child: PieChart(
-                                        PieChartData(
-                                          sections: [
-                                            PieChartSectionData(
-                                              color: Colors.blue,
-                                              value: 33,
-                                              title: '',
-                                            ),
-                                            PieChartSectionData(
-                                              color: Colors.yellow,
-                                              value: 33,
-                                              title: '',
-                                            ),
-                                            PieChartSectionData(
-                                              color: Colors.green,
-                                              value: 33,
-                                              title: '',
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    const Spacer(), // Asegura un balance entre texto y gráfico
-                                  ],
-                                ),
-                              ),
+                                    )
+                                  : _buildPorCuenta(),
                             ),
                           ],
                         ),
@@ -769,6 +770,96 @@ class _ReportsUserState extends State<ReportsUser> {
     );
   }
 
+  // Pastel real por cuenta: una sección por cuenta con sus gastos del periodo.
+  // Los montos están en la moneda principal (monto_base) y se etiquetan con moneda_base.
+  Widget _buildPorCuenta() {
+    final formato = NumberFormat.decimalPattern('es');
+    final conGastos = cuentasReporte.where((c) => c.gastos > 0).toList();
+    if (conGastos.isEmpty) {
+      return const Center(
+        child: Text(
+          'Aún no hay gastos en este periodo',
+          style: TextStyle(color: Colors.white),
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        const SizedBox(width: 10),
+        GestureDetector(
+          onTap: () => context.go('/graficos'),
+          child: SizedBox(
+            width: 120,
+            height: 120,
+            child: PieChart(
+              PieChartData(
+                sectionsSpace: 1,
+                centerSpaceRadius: 18,
+                sections: [
+                  for (var i = 0; i < conGastos.length; i++)
+                    PieChartSectionData(
+                      color: _colorCuenta(i),
+                      value: conGastos[i].gastos,
+                      title: '',
+                      radius: 38,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ListView.builder(
+            padding: EdgeInsets.zero,
+            itemCount: conGastos.length > 5 ? 5 : conGastos.length,
+            itemBuilder: (context, i) {
+              final c = conGastos[i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: _colorCuenta(i),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        c.nombre,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${formato.format(c.gastos)} ${c.monedaBase}',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 10),
+      ],
+    );
+  }
+
+  Color _colorCuenta(int i) => _coloresCuentas[i % _coloresCuentas.length];
+
   // Función para construir una gráfica dinámica basada en los valores de la categoría
   Widget _buildPieChart(List<double> data) {
     if (data[0] == 0 && data[1] == 0) {
@@ -829,8 +920,9 @@ class _ReportsUserState extends State<ReportsUser> {
         ),
       ),
       onPressed: () async {
-        transaccionesSuma = [0, 0];
-        fetchTransacciones(fechaResumen!);
+        resumen = null;
+        fetchResumen(fechaResumen!);
+        fetchPorCuenta(fechaResumen!);
         rangoFechasResumen();
         // Cerrar el diálogo
         Navigator.of(context).pop();
@@ -914,6 +1006,70 @@ class _ReportsUserState extends State<ReportsUser> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Respuesta de GET /reportes/resumen: totales del periodo ya calculados en
+/// el backend, en la moneda principal (monto_base).
+class ResumenReporte {
+  final double ingresos;
+  final double gastos;
+  final double balance;
+  final int cantidad;
+
+  ResumenReporte({
+    required this.ingresos,
+    required this.gastos,
+    required this.balance,
+    required this.cantidad,
+  });
+
+  factory ResumenReporte.fromMap(Map<String, dynamic> map) {
+    double n(String clave) => (map[clave] as num?)?.toDouble() ?? 0;
+    return ResumenReporte(
+      ingresos: n('ingresos'),
+      gastos: n('gastos'),
+      balance: n('balance'),
+      cantidad: (map['cantidad'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Una fila de GET /reportes/por-cuenta: montos en la moneda principal
+/// (monto_base) y datos de la cuenta traídos con $lookup.
+class CuentaReporte {
+  final String cuentaId;
+  final String nombre;
+  final String moneda;
+  final String monedaBase;
+  final double ingresos;
+  final double gastos;
+  final double balance;
+  final double saldo;
+
+  CuentaReporte({
+    required this.cuentaId,
+    required this.nombre,
+    required this.moneda,
+    required this.monedaBase,
+    required this.ingresos,
+    required this.gastos,
+    required this.balance,
+    required this.saldo,
+  });
+
+  factory CuentaReporte.fromMap(Map<String, dynamic> map) {
+    double n(String clave) => (map[clave] as num?)?.toDouble() ?? 0;
+    return CuentaReporte(
+      cuentaId: map['cuenta_id']?.toString() ?? '',
+      nombre: map['nombre_cuenta']?.toString() ?? 'Cuenta',
+      moneda: map['moneda']?.toString() ?? '',
+      monedaBase: map['moneda_base']?.toString() ?? '',
+      ingresos: n('ingresos'),
+      gastos: n('gastos'),
+      balance: n('balance'),
+      saldo: n('saldo'),
     );
   }
 }

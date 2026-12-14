@@ -3,6 +3,7 @@ const { ObjectId } = require('mongodb');
 const { getDb } = require('../db');
 const { HttpError, dec, num, oid, fecha, serializar, filtroFecha, ah } = require('../utils');
 const { enTransaccion, cuentaDelUsuario, montoBase, moverSaldo, tasaCambio } = require('../movimientos');
+const { invalidar } = require('../cache');
 
 const r = express.Router();
 const col = () => getDb().collection('transferencias');
@@ -37,7 +38,13 @@ r.post('/', ah(async (req, res) => {
   if (!(montoOrigen > 0)) throw new HttpError(400, 'monto debe ser mayor que 0');
   if (b.cuenta_origen_id === b.cuenta_destino_id) throw new HttpError(400, 'La cuenta de origen y destino deben ser distintas');
 
-  const doc = await enTransaccion(async (session) => {
+  const resultado = await enTransaccion(async (session) => {
+    // Idempotencia para la sincronización offline (RF-30): un reintento con el
+    // mismo id_local devuelve la transferencia ya creada y no vuelve a mover saldos.
+    if (b.id_local) {
+      const existente = await col().findOne({ uid: req.uid, id_local: String(b.id_local) }, { session });
+      if (existente) return { doc: existente, repetida: true };
+    }
     const origen = await cuentaDelUsuario(req.uid, b.cuenta_origen_id, session);
     const destino = await cuentaDelUsuario(req.uid, b.cuenta_destino_id, session);
 
@@ -86,13 +93,15 @@ r.post('/', ah(async (req, res) => {
       fecha: f,
       transaccion_salida_id: salidaId,
       transaccion_entrada_id: entradaId,
+      id_local: b.id_local ? String(b.id_local) : null,
     };
     await col().insertOne(transferencia, { session });
     await moverSaldo(origen._id, -montoOrigen, session);
     await moverSaldo(destino._id, montoDestino, session);
-    return transferencia;
+    return { doc: transferencia, repetida: false };
   });
-  res.status(201).json(serializar(doc));
+  if (!resultado.repetida) await invalidar('rep', req.uid);
+  res.status(resultado.repetida ? 200 : 201).json(serializar(resultado.doc));
 }));
 
 // DELETE /api/transferencias/:id -> revierte ambos saldos y borra las 2 transacciones
@@ -105,6 +114,7 @@ r.delete('/:id', ah(async (req, res) => {
     await getDb().collection('transacciones').deleteMany({ _id: { $in: [t.transaccion_salida_id, t.transaccion_entrada_id] } }, { session });
     await col().deleteOne({ _id: t._id }, { session });
   });
+  await invalidar('rep', req.uid);
   res.json({ ok: true });
 }));
 

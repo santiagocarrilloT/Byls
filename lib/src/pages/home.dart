@@ -1,7 +1,10 @@
 import 'package:byls_app/models/categorias_usuario.dart';
+import 'package:byls_app/services/offline/sync_service.dart';
+import 'package:byls_app/services/sesion.dart';
 import 'package:byls_app/src/pages/graphics.dart';
 import 'package:byls_app/src/pages/optionsSettings.dart';
 import 'package:byls_app/utils/format_utils.dart';
+import 'package:byls_app/widgets/sync_banner.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:byls_app/controllers/Transaccion_provider.dart';
@@ -9,6 +12,7 @@ import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/transacciones_model.dart';
 import 'package:byls_app/controllers/ingresos_controller.dart';
+import 'package:byls_app/controllers/notificacion_controller.dart';
 import 'package:go_router/go_router.dart';
 
 class Home extends StatefulWidget {
@@ -41,11 +45,68 @@ class _HomeState extends State<Home> {
   String selectedType =
       'Ingreso'; // Variable para gestionar el tipo de transacción
 
+  // Filtro por categoría (RF-12): null = todas. Se envía como ?categoria_id=
+  // al backend; las opciones vienen de GET /categorias (ids reales).
+  List<CategoriasusuarioModel> categoriasFiltro = [];
+  String? selectedCategoriaId;
+
   @override
   void initState() {
     super.initState();
+    _pendientesAnteriores = SyncService.pendientes.value;
+    SyncService.pendientes.addListener(_alCambiarPendientes);
     fetchCuentas();
     fecthNombre();
+    fetchCategoriasFiltro();
+    // Badge de notificaciones (RF-21): refresca el conteo al entrar a Home.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<NotificacionController>().actualizarConteo();
+      }
+    });
+  }
+
+  Future<void> fetchCategoriasFiltro() async {
+    try {
+      final resultados = await Future.wait([
+        CategoriasusuarioModel.getCategoriasPorTipo('gasto'),
+        CategoriasusuarioModel.getCategoriasPorTipo('ingreso'),
+      ]);
+      final vistas = <String>{};
+      final todas = <CategoriasusuarioModel>[];
+      for (final cat in [...resultados[0], ...resultados[1]]) {
+        if (vistas.add(cat.idCategoria)) todas.add(cat);
+      }
+      if (mounted) setState(() => categoriasFiltro = todas);
+    } catch (e) {
+      print('Error fetching categorías para filtro: $e');
+    }
+  }
+
+  /// Recarga conservando el periodo elegido (RF-12 manda categoria_id siempre).
+  Future<void> _recargarTransacciones() {
+    if (_selections[4]) return cargarTransacciones(); // Todos
+    return cargarTransaccionesFecha(
+        selectedMonth: selectedMonth, selectedYear: selectedYear);
+  }
+
+  @override
+  void dispose() {
+    SyncService.pendientes.removeListener(_alCambiarPendientes);
+    super.dispose();
+  }
+
+  int _pendientesAnteriores = 0;
+
+  /// Al terminar de sincronizar, los ids y saldos de la caché son los reales:
+  /// se vuelven a leer para que la pantalla no se quede con los optimistas.
+  void _alCambiarPendientes() {
+    final actuales = SyncService.pendientes.value;
+    final termino = _pendientesAnteriores > 0 && actuales == 0;
+    _pendientesAnteriores = actuales;
+    if (termino && mounted && Sesion.activa) {
+      fetchCuentas();
+    }
   }
 
   Future<void> fetchCuentas() async {
@@ -83,7 +144,8 @@ class _HomeState extends State<Home> {
   Future<void> cargarTransacciones() async {
     try {
       List<IncomeModel> transaccionesFiltro =
-          await IncomeModel.getTransacciones(selectedCuentaId!);
+          await IncomeModel.getTransacciones(selectedCuentaId!,
+              categoriaId: selectedCategoriaId);
       setState(() {
         futureIngresos = transaccionesFiltro;
       });
@@ -196,6 +258,7 @@ class _HomeState extends State<Home> {
           selectedCuentaId!,
           month: selectedMonth,
           year: selectedYear,
+          categoriaId: selectedCategoriaId,
         );
         setState(() {
           futureIngresos = transaccionesFiltro;
@@ -240,14 +303,26 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
+    // El banner tiene alto variable según el estado offline: al cambiar hay
+    // que reconstruir la Scaffold para que la AppBar le haga espacio.
+    return ListenableBuilder(
+      listenable:
+          Listenable.merge([SyncService.online, SyncService.pendientes]),
+      builder: (context, _) => _contenido(context),
+    );
+  }
+
+  Widget _contenido(BuildContext context) {
+    final notificacionesCtrl = context.watch<NotificacionController>();
     // Filtrar transacciones según el tipo seleccionado
     List<IncomeModel> filteredTransacciones = futureIngresos
         .where((transaccion) => transaccion.tipoTransaccion == selectedType)
         .toList();
 
     return Scaffold(
-      appBar: AppBar( 
+      appBar: AppBar(
         backgroundColor: const Color(0xFF044454),
+        bottom: SyncService.hayAviso ? const SyncBanner() : null,
         title: Center(
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -263,10 +338,10 @@ class _HomeState extends State<Home> {
               const SizedBox(width: 10),
 
               // Dropdown para seleccionar cuenta
-              DropdownButton(                
+              DropdownButton(
                 value: selectedCuentaId,
-                icon: const Icon(Icons.arrow_downward,
-                    color: Color(0xFF00BFA5)),
+                icon:
+                    const Icon(Icons.arrow_downward, color: Color(0xFF00BFA5)),
                 iconSize: 24,
                 elevation: 16,
                 style: const TextStyle(color: Color(0xFFFFFFFF)),
@@ -280,7 +355,8 @@ class _HomeState extends State<Home> {
                     },
                   );
                 },
-                items: cuentas.map<DropdownMenuItem<String>>((CuentaModel cuenta) {
+                items:
+                    cuentas.map<DropdownMenuItem<String>>((CuentaModel cuenta) {
                   return DropdownMenuItem<String>(
                     value: cuenta.idCuenta,
                     child: Text(
@@ -308,6 +384,29 @@ class _HomeState extends State<Home> {
             ],
           ),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.account_balance_wallet_outlined,
+                color: Colors.white),
+            tooltip: 'Presupuestos',
+            onPressed: () => context.push('/presupuestos'),
+          ),
+          IconButton(
+            icon: Badge(
+              isLabelVisible: notificacionesCtrl.noLeidas > 0,
+              label: Text(notificacionesCtrl.noLeidas > 99
+                  ? '99+'
+                  : '${notificacionesCtrl.noLeidas}'),
+              child:
+                  const Icon(Icons.notifications_outlined, color: Colors.white),
+            ),
+            tooltip: 'Notificaciones',
+            onPressed: () async {
+              await context.push('/notificaciones');
+              if (mounted) notificacionesCtrl.actualizarConteo();
+            },
+          ),
+        ],
       ),
       body: Stack(
         children: [
@@ -409,9 +508,10 @@ class _HomeState extends State<Home> {
                         ),
                         const SizedBox(height: 10),
                         ToggleButtons(
-                          selectedColor:
-                              const Color.fromARGB(255, 0, 0, 0), // Color del texto seleccionado
-                          fillColor: const Color.fromARGB(155, 255, 255, 255), // Fondo del botón seleccionado
+                          selectedColor: const Color.fromARGB(
+                              255, 0, 0, 0), // Color del texto seleccionado
+                          fillColor: const Color.fromARGB(155, 255, 255,
+                              255), // Fondo del botón seleccionado
                           color: const Color.fromARGB(255, 255, 255, 255),
                           borderRadius: BorderRadius.circular(10),
                           isSelected: _selections,
@@ -440,7 +540,7 @@ class _HomeState extends State<Home> {
                           onPressed: (int index) async {
                             if (index == 2) {
                               final int? selectedMonth =
-                                  await showMonthPicker(context);                                
+                                  await showMonthPicker(context);
                               if (selectedMonth != null) {
                                 // Actualiza el estado de manera sincrónica
                                 setState(() {
@@ -518,6 +618,45 @@ class _HomeState extends State<Home> {
 
                   const SizedBox(height: 10),
 
+                  // Filtro por categoría (RF-12)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('Categoría: ',
+                          style: TextStyle(color: Colors.white70)),
+                      DropdownButton<String?>(
+                        value: selectedCategoriaId,
+                        icon: const Icon(Icons.arrow_downward,
+                            color: Color(0xFF00BFA5)),
+                        iconSize: 20,
+                        elevation: 16,
+                        style: const TextStyle(color: Color(0xFFFFFFFF)),
+                        dropdownColor: const Color(0xFF04242C),
+                        borderRadius: BorderRadius.circular(10.0),
+                        onChanged: (String? newValue) {
+                          setState(() => selectedCategoriaId = newValue);
+                          _recargarTransacciones();
+                        },
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Todas',
+                                style: TextStyle(color: Colors.white)),
+                          ),
+                          ...categoriasFiltro.map<DropdownMenuItem<String?>>(
+                              (cat) => DropdownMenuItem<String?>(
+                                    value: cat.idCategoria,
+                                    child: Text(cat.nombreCategoria,
+                                        style: const TextStyle(
+                                            color: Colors.white)),
+                                  )),
+                        ],
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 6),
+
                   // Transacciones
                   filteredTransacciones.isEmpty
                       ? Container(
@@ -576,8 +715,7 @@ class _HomeState extends State<Home> {
                                 child: ListTile(
                                   title: Text(
                                     '${filteredTransacciones[index].nombreCategoria}',
-                                    style: const TextStyle(
-                                        color: Colors.black),
+                                    style: const TextStyle(color: Colors.black),
                                   ),
                                   leading: Hero(
                                     tag: index,
@@ -644,10 +782,9 @@ class _HomeState extends State<Home> {
                 items: [
                   PopupMenuItem(
                     child: ListTile(
-                      title: const Text('Transacción', 
-                        style: TextStyle(color: Colors.white)),
-                      leading: const Icon(Icons.add,
-                        color: Colors.white),
+                      title: const Text('Transacción',
+                          style: TextStyle(color: Colors.white)),
+                      leading: const Icon(Icons.add, color: Colors.white),
                       onTap: () {
                         context.go('/transaccion');
                       },
@@ -655,13 +792,12 @@ class _HomeState extends State<Home> {
                   ),
                   PopupMenuItem(
                     child: ListTile(
-                      title: const Text('Cuentas', 
-                        style: TextStyle(color: Colors.white)),
+                      title: const Text('Cuentas',
+                          style: TextStyle(color: Colors.white)),
                       leading: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: const [
-                          Icon(Icons.add_card, 
-                            color: Colors.white),
+                          Icon(Icons.add_card, color: Colors.white),
                           SizedBox(width: 2),
                         ],
                       ),

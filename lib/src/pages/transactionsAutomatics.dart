@@ -1,68 +1,9 @@
-import 'package:byls_app/controllers/ingresos_controller.dart';
+import 'package:byls_app/controllers/pago_automatico_controller.dart';
+import 'package:byls_app/services/api_service.dart';
+import 'package:byls_app/services/notification_service.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:byls_app/services/sesion.dart';
-import 'package:workmanager/workmanager.dart';
-
-void callBackDispatcher() {
-  Workmanager().executeTask(
-    (task, inputData) async {
-// Carga la sesión guardada para que las llamadas a la API lleven el token
-      await Sesion.cargar();
-
-      IngresosController ingresosController = IngresosController();
-      final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
-          FlutterLocalNotificationsPlugin();
-
-      //Fecha Establecida para la transacción
-      DateTime fechaTransaccion =
-          DateTime.parse(inputData?['fechaHoraNotificacion']);
-
-      //print('$fechaTransaccion y ${DateTime.now()} ////////////////////////');
-
-      if (inputData != null && DateTime.now().isAfter(fechaTransaccion)) {
-        String? idCuenta = inputData['idCuenta'];
-        String? descripcionTransaccion = inputData['descripcion'];
-        String? categoriaSeleccionada = inputData['categoria'];
-        double? montoTransaccion = inputData['cantidad'];
-        String? tipoTransaccion = inputData['tipoTransaccion'];
-        DateTime? fechaTransaccion = DateTime.parse(inputData['fecha']);
-
-        await ingresosController.insertarTransaccion(
-          idCuenta!,
-          descripcionTransaccion!,
-          categoriaSeleccionada!,
-          montoTransaccion!,
-          tipoTransaccion!,
-          fechaTransaccion,
-          // Si Workmanager reintenta la tarea, el backend no duplica el movimiento.
-          idLocal: 'auto-$idCuenta-${inputData['fechaHoraNotificacion']}',
-        );
-        print('TRANSACCION INSERTADA///////////////////');
-
-        //Mostrar notificación de la transacción
-        flutterLocalNotificationsPlugin.show(
-          0,
-          'Transaccion Completada',
-          '${inputData['descripcion']} por ${inputData['cantidad']}',
-          const NotificationDetails(
-            android: AndroidNotificationDetails('channel id', 'channel name'),
-          ),
-        );
-
-        //Detener la tarea
-        await Workmanager().cancelAll();
-      } else {
-        print('TRANSACCION NO INSERTADA///////////////////, ${DateTime.now()}');
-      }
-
-      //Retornar true para indicar que la tarea se completó
-      return Future.value(true);
-    },
-  );
-}
 
 class NotificationsTransactions extends StatefulWidget {
   final String idCuenta;
@@ -90,6 +31,7 @@ class NotificationsTransactions extends StatefulWidget {
 class _NotificationsTransactionsState extends State<NotificationsTransactions> {
   DateTime? fechaSeleccionada;
   TimeOfDay? horaSeleccionada;
+  bool _guardando = false;
 
   late String idCuenta;
   late String descripcionTransaccion;
@@ -139,78 +81,61 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
     }
   }
 
-  //Función para programar la notificación
-  Future _programarNotificacion() async {
-    /*final fechaHoraNotificacion = DateTime(
+  void _avisar(String mensaje) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  //El pago se crea en el backend; el teléfono solo programa el recordatorio.
+  Future<void> _programarPago() async {
+    if (fechaSeleccionada == null || horaSeleccionada == null) {
+      _avisar('Selecciona la fecha y la hora del pago');
+      return;
+    }
+
+    final fechaHora = DateTime(
       fechaSeleccionada!.year,
       fechaSeleccionada!.month,
       fechaSeleccionada!.day,
       horaSeleccionada!.hour,
       horaSeleccionada!.minute,
-    );*/
+    );
+    if (!fechaHora.isAfter(DateTime.now())) {
+      _avisar('Elige una fecha y hora futuras');
+      return;
+    }
 
-    /* final Map<String, dynamic> inputDatas = {
-      'idCuenta': idCuenta,
-      'descripcion': descripcionTransaccion,
-      'categoria': categoriaSeleccionada,
-      'cantidad': montoTransaccion,
-      'tipoTransaccion': tipoTransaccion,
-      'fecha': fechaTransaccion.toIso8601String(),
-    };
-    //Inicializar el WorkManager
-    await Workmanager().initialize(callBackDispatcher, isInDebugMode: false);
-
-    await Workmanager().registerOneOffTask(
-      '0',
-      'PrimerTarea',
-      inputData: inputDatas,
-      initialDelay: const Duration(seconds: 2),
-    ); */
-
-    if (fechaSeleccionada != null && horaSeleccionada != null) {
-      final fechaHoraNotificacion = DateTime(
-        fechaSeleccionada!.year,
-        fechaSeleccionada!.month,
-        fechaSeleccionada!.day,
-        horaSeleccionada!.hour,
-        horaSeleccionada!.minute,
+    setState(() => _guardando = true);
+    try {
+      // La transacción la ejecuta el backend (scheduler) en la fecha indicada.
+      await PagoAutomaticoController.crear(
+        cuentaId: idCuenta,
+        nombre: descripcionTransaccion,
+        categoria: categoriaSeleccionada,
+        monto: montoTransaccion,
+        tipo: tipoTransaccion,
+        fecha: fechaHora,
       );
 
-      print(fechaHoraNotificacion);
-
-      //Valores que ingresarán al WorkManager
-      final Map<String, dynamic> inputDatas = {
-        'idCuenta': idCuenta,
-        'descripcion': descripcionTransaccion,
-        'categoria': categoriaSeleccionada,
-        'cantidad': montoTransaccion,
-        'tipoTransaccion': tipoTransaccion,
-        'fecha': fechaTransaccion.toIso8601String(),
-        'fechaHoraNotificacion': fechaHoraNotificacion.toIso8601String(),
-      };
-
-      //Inicializar el WorkManager
-      await Workmanager().initialize(callBackDispatcher, isInDebugMode: false);
-
-      //Registrar la tarea en el WorkManager
-      await Workmanager().registerPeriodicTask(
-        '0',
-        'Transaccion Programada',
-        inputData: inputDatas,
-        frequency: const Duration(minutes: 15),
+      // Recordatorio local: no crea la transacción, solo avisa.
+      await NotificationService.programar(
+        fechaHora,
+        id: fechaHora.millisecondsSinceEpoch ~/ 1000,
+        titulo: 'Pago programado',
+        cuerpo:
+            '$descripcionTransaccion por ${montoTransaccion.toStringAsFixed(2)}',
       );
 
-      /* if (fechaHoraNotificacion.isAfter(DateTime.now())) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Notificación programada')),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text(
-                  'Selecciona una fecha y hora futura para la notificación')),
-        );
-      } */
+      if (!mounted) return;
+      _avisar(
+        'Pago programado para ${DateFormat('yyyy-MM-dd HH:mm').format(fechaHora)}',
+      );
+      context.go('/transaccion');
+    } on ApiException catch (e) {
+      if (mounted) _avisar(e.mensaje);
+    } catch (e) {
+      if (mounted) _avisar('No se pudo programar el pago: $e');
+    } finally {
+      if (mounted) setState(() => _guardando = false);
     }
   }
 
@@ -218,9 +143,9 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Programar Notificación',
+        title: const Text('Programar Pago Automático',
             style: TextStyle(color: Colors.white)),
-        backgroundColor: Color(0xFF044454),
+        backgroundColor: const Color(0xFF044454),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () {
@@ -273,7 +198,8 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
                     backgroundColor: const Color(0xFF044454),
                   ),
                   onPressed: () => seleccionarHora(context),
-                  child: const Text('Seleccionar Hora', style: TextStyle(color: Colors.white)),
+                  child: const Text('Seleccionar Hora',
+                      style: TextStyle(color: Colors.white)),
                 ),
               ],
             ),
@@ -283,11 +209,18 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF044454),
                 ),
-                onPressed: () {
-                  _programarNotificacion();
-                },
-                child: const Text('Programar Notificación',
-                    style: TextStyle(color: Colors.white)),
+                onPressed: _guardando ? null : _programarPago,
+                child: _guardando
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Programar Pago',
+                        style: TextStyle(color: Colors.white)),
               ),
             ),
           ],

@@ -1,5 +1,12 @@
 import 'package:byls_app/models/cuenta_model.dart';
+import 'package:byls_app/models/presupuesto_model.dart';
 import 'package:byls_app/models/transacciones_model.dart';
+import 'package:byls_app/src/pages/notificaciones.dart';
+import 'package:byls_app/src/pages/preferencias.dart';
+import 'package:byls_app/src/pages/presupuesto_detalle.dart';
+import 'package:byls_app/src/pages/presupuesto_form.dart';
+import 'package:byls_app/src/pages/presupuestos.dart';
+import 'package:byls_app/src/pages/reportes_financieros.dart';
 import 'package:byls_app/src/pages/crearCategoria.dart';
 import 'package:byls_app/src/pages/currencyConvert.dart';
 import 'package:byls_app/src/pages/home.dart';
@@ -19,18 +26,6 @@ import 'package:byls_app/src/pages/transaccion_edit.dart';
 import 'package:byls_app/src/pages/transfer_accounts.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-
-/* Map<String, WidgetBuilder> customRoutes(SupabaseService supabaseService) {
-  return {
-    "SignIn": (context) => SignIn(supabaseService: supabaseService),
-    "Home": (context) => Home(supabaseService: supabaseService),
-    "Transaccion": (context) => Transaccion(supabaseService:supabaseService),
-    "SignUp": (context) => SignUp(supabaseService: supabaseService),
-    "ResetPass": (context) => ResetPass(supabaseService: supabaseService),
-    "NewPass": (context) => const NewPassword(),
-    // Agrega más rutas aquí según sea necesario
-  };
-} */
 
 class CustomRoutes {
   late final String matchedLocation;
@@ -195,5 +190,58 @@ class CustomRoutes {
           return MaterialPage(
               key: state.pageKey, child: const TranfersHistory());
         }),
+    // Fase 5: presupuestos, notificaciones, preferencias y reportes financieros.
+    // Se abren con push (vuelta atrás natural); el detalle acepta el modelo
+    // (desde la lista) o solo el id (desde una notificación).
+    GoRoute(
+      path: '/presupuestos',
+      pageBuilder: (context, state) => MaterialPage(
+        key: state.pageKey,
+        child: const PresupuestosPage(),
+      ),
+    ),
+    GoRoute(
+      path: '/presupuestoForm',
+      pageBuilder: (context, state) {
+        final presupuesto = state.extra as PresupuestoModel?;
+        return MaterialPage(
+          key: state.pageKey,
+          child: PresupuestoForm(presupuesto: presupuesto),
+        );
+      },
+    ),
+    GoRoute(
+      path: '/presupuestoDetalle',
+      pageBuilder: (context, state) {
+        final extra = state.extra;
+        return MaterialPage(
+          key: state.pageKey,
+          child: extra is PresupuestoModel
+              ? PresupuestoDetalle(presupuesto: extra)
+              : PresupuestoDetalle(presupuestoId: extra?.toString() ?? ''),
+        );
+      },
+    ),
+    GoRoute(
+      path: '/notificaciones',
+      pageBuilder: (context, state) => MaterialPage(
+        key: state.pageKey,
+        child: const NotificacionesPage(),
+      ),
+    ),
+    GoRoute(
+      path: '/preferencias',
+      pageBuilder: (context, state) => MaterialPage(
+        key: state.pageKey,
+        child: const PreferenciasPage(),
+      ),
+    ),
+    GoRoute(
+      path: '/reportesFinancieros',
+      pageBuilder: (context, state) => MaterialPage(
+        key: state.pageKey,
+        child: const ReportesFinancierosPage(),
+      ),
+    ),
   ];
 }
