@@ -71,10 +71,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             future: _sesion,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const CircularProgressIndicator();
+                return const MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  home: Scaffold(
+                    backgroundColor: Color(0xFF006064),
+                    body: Center(
+                      child: CircularProgressIndicator(color: Colors.white),
+                    ),
+                  ),
+                );
               } else if (snapshot.hasError) {
-                return const Center(
-                  child: Text('Error al verificar autenticación'),
+                return const MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  home: Scaffold(
+                    backgroundColor: Color(0xFF006064),
+                    body: Center(
+                      child: Text(
+                        'Error al verificar autenticación',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
                 );
               } else if (snapshot.data == true) {
                 return MaterialApp.router(
