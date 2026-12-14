@@ -21,6 +21,8 @@ api.use('/categorias', require('./routes/categorias'));
 api.use('/transacciones', require('./routes/transacciones'));
 api.use('/transferencias', require('./routes/transferencias'));
 api.use('/presupuestos', require('./routes/presupuestos'));
+api.use('/pagos-automaticos', require('./routes/pagos-automaticos'));
+api.use('/recordatorios', require('./routes/recordatorios'));
 api.use('/reportes', require('./routes/reportes'));
 api.use('/notificaciones', notificaciones);
 api.use('/preferencias', prefs);

@@ -2,6 +2,7 @@ const express = require('express');
 const { getDb } = require('../db');
 const { HttpError, dec, num, oid, moneda, serializar, ah } = require('../utils');
 const { enTransaccion, cuentaDelUsuario, moverSaldo, preferencias } = require('../movimientos');
+const { invalidar } = require('../cache');
 
 const r = express.Router();
 const cuentas = () => getDb().collection('cuentas');
@@ -34,6 +35,12 @@ r.get('/:id/saldo', ah(async (req, res) => {
 r.post('/', ah(async (req, res) => {
   const b = req.body;
   if (!b.nombre_cuenta) throw new HttpError(400, 'nombre_cuenta es requerido');
+  // Idempotencia para la sincronización offline (RF-30): un reintento con el
+  // mismo id_local devuelve la cuenta ya creada en vez de duplicarla.
+  if (b.id_local) {
+    const existente = await cuentas().findOne({ uid: req.uid, id_local: String(b.id_local) });
+    if (existente) return res.status(200).json(serializar(existente));
+  }
   const { moneda_principal } = await preferencias(req.uid);
   const inicial = dec(b.saldo_inicial ?? b.saldo ?? 0);
   const ahora = new Date();
@@ -45,10 +52,12 @@ r.post('/', ah(async (req, res) => {
     icono_cuenta: String(b.icono_cuenta || ''),
     saldo_inicial: inicial,
     saldo: inicial,
+    id_local: b.id_local ? String(b.id_local) : null,
     creada_en: ahora,
     actualizada_en: ahora,
   };
   const { insertedId } = await cuentas().insertOne(doc);
+  await invalidar('rep', req.uid);
   res.status(201).json(serializar({ _id: insertedId, ...doc }));
 }));
 
@@ -69,6 +78,7 @@ r.put('/:id', ah(async (req, res) => {
     set.saldo_inicial = dec(num(actual.saldo_inicial) + diferencia);
   }
   await cuentas().updateOne({ _id: actual._id }, { $set: set });
+  await invalidar('rep', req.uid);
   res.json(serializar({ ...actual, ...set }));
 }));
 
@@ -93,9 +103,13 @@ r.delete('/:id', ah(async (req, res) => {
     }
     await db.collection('transferencias').deleteMany({ _id: { $in: transfers.map((t) => t._id) } }, { session });
     const { deletedCount } = await db.collection('transacciones').deleteMany({ uid: req.uid, cuenta_id: cuenta._id }, { session });
+    // Los pagos automáticos de la cuenta se van con ella (si no, el scheduler
+    // los desactivaría uno por uno al encontrarlos huérfanos).
+    const pagos = await db.collection('transacciones_automaticas').deleteMany({ uid: req.uid, cuenta_id: cuenta._id }, { session });
     await cuentas().deleteOne({ _id: cuenta._id }, { session });
-    return { transacciones_borradas: deletedCount, transferencias_borradas: transfers.length };
+    return { transacciones_borradas: deletedCount, transferencias_borradas: transfers.length, pagos_automaticos_borrados: pagos.deletedCount };
   });
+  await invalidar('rep', req.uid);
   res.json({ ok: true, ...resumen });
 }));
 
@@ -116,13 +130,50 @@ r.post('/convertir-divisa', ah(async (req, res) => {
       [{ $set: { moneda: nueva, saldo: { $multiply: ['$saldo', t] }, saldo_inicial: { $multiply: ['$saldo_inicial', t] }, actualizada_en: ahora } }],
       { session }
     );
+    // monto_base NO se multiplica: sigue denominado en la moneda principal del
+    // usuario, así los reportes y presupuestos históricos no se reescriben.
+    // Para que monto_base = monto * tasa_aplicada siga cuadrando, la tasa se
+    // reescala: sin tasa previa queda 1/t; con tasa previa, tasa/t.
     const m = await db.collection('transacciones').updateMany(
       { uid: req.uid, cuenta_id: { $in: ids } },
-      [{ $set: { moneda: nueva, monto: { $multiply: ['$monto', t] }, actualizada_en: ahora } }],
+      [
+        {
+          $set: {
+            moneda: nueva,
+            monto: { $multiply: ['$monto', t] },
+            tasa_aplicada: { $cond: [{ $eq: ['$tasa_aplicada', null] }, dec(1 / tasa), { $divide: ['$tasa_aplicada', t] }] },
+            actualizada_en: ahora,
+          },
+        },
+      ],
       { session }
     );
-    return { cuentas: c.modifiedCount, transacciones: m.modifiedCount };
+    // Transferencias: ambos lados se pasan a la nueva moneda. tasa_aplicada no
+    // cambia porque es el cociente destino/origen, invariante al escalar los dos.
+    const tr = await db.collection('transferencias').updateMany(
+      { uid: req.uid, $or: [{ cuenta_origen_id: { $in: ids } }, { cuenta_destino_id: { $in: ids } }] },
+      [
+        {
+          $set: {
+            moneda_origen: nueva,
+            moneda_destino: nueva,
+            monto_origen: { $multiply: ['$monto_origen', t] },
+            monto_destino: { $multiply: ['$monto_destino', t] },
+          },
+        },
+      ],
+      { session }
+    );
+    // Los pagos automáticos deben quedar en la nueva moneda; si no, el
+    // scheduler ejecutaría montos con la moneda vieja.
+    const p = await db.collection('transacciones_automaticas').updateMany(
+      { uid: req.uid, cuenta_id: { $in: ids } },
+      [{ $set: { moneda: nueva, monto: { $multiply: ['$monto', t] }, actualizado_en: ahora } }],
+      { session }
+    );
+    return { cuentas: c.modifiedCount, transacciones: m.modifiedCount, transferencias: tr.modifiedCount, pagos_automaticos: p.modifiedCount };
   });
+  await invalidar('rep', req.uid);
   res.json({ ok: true, ...resultado });
 }));
 

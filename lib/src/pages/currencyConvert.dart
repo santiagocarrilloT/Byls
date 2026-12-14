@@ -1,11 +1,10 @@
-import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/controllers/cambioDivisa_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
+import 'package:byls_app/services/api_service.dart';
 import 'package:byls_app/services/conversorMoneda_service.dart';
 import 'package:byls_app/services/exchange_rate.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
 
 class ConversorDivisas extends StatefulWidget {
   const ConversorDivisas({super.key});
@@ -17,7 +16,13 @@ class ConversorDivisas extends StatefulWidget {
 class _ConversorDivisasState extends State<ConversorDivisas> {
   double widthPantalla = 0;
   String? divisaActual;
-  List<CuentaModel>? cuenta;
+
+  // Mientras se cargan las cuentas o el backend convierte, la pantalla bloquea
+  // los toques y muestra el progreso: la conversión tarda y no se debe repetir.
+  bool _cargandoCuentas = true;
+  bool _convirtiendo = false;
+
+  final _currencyService = ConversorService();
 
   @override
   void initState() {
@@ -25,210 +30,222 @@ class _ConversorDivisasState extends State<ConversorDivisas> {
     informacionCuentas();
   }
 
-  void informacionCuentas() async {
+  Future<void> informacionCuentas() async {
     try {
-      final userId =
-          Provider.of<AuthController>(context, listen: false).currentUser?.id;
-      List<CuentaModel> cuentasUsuario = await CuentaModel.getCuentas(userId!);
+      final cuentasUsuario = await CuentaModel.getCuentas();
+      if (!mounted) return;
       setState(() {
-        cuenta = cuentasUsuario;
-        divisaActual = cuenta![0].tipoMoneda;
+        divisaActual =
+            cuentasUsuario.isEmpty ? null : cuentasUsuario.first.tipoMoneda;
+        _cargandoCuentas = false;
       });
     } catch (e) {
-      print('Error fetching cuentas: $e');
+      if (!mounted) return;
+      setState(() => _cargandoCuentas = false);
+      _mostrarAviso('No se pudieron cargar tus cuentas.', error: true);
     }
   }
 
-  //final TextEditingController _montoController = TextEditingController();
-  // String _from = 'USD';
-  //String _to = 'EUR';
-  //double? _result;
-  double? _cantidadConversion;
-  final _currencyService = ConversorService();
+  /// Pide confirmación y, solo si el usuario acepta, cambia la divisa.
+  Future<void> _confirmarCambio(String nuevaDivisa) async {
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF044454),
+        title: const Text(
+          '¿Deseas cambiar la divisa?',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: Text(
+          'Divisa elegida: $nuevaDivisa',
+          style: const TextStyle(color: Colors.white, fontSize: 16),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ButtonStyle(
+              backgroundColor: WidgetStateProperty.all<Color>(Colors.red),
+              shape: WidgetStateProperty.all(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('No', style: TextStyle(color: Colors.white)),
+          ),
+          ElevatedButton(
+            style: ButtonStyle(
+              backgroundColor: WidgetStateProperty.all<Color>(Colors.green),
+              shape: WidgetStateProperty.all(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Sí', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
 
-  Future<void> _convertCurrency(tipoCambio) async {
-    setState(() {
-      //_result = null; // Reinicia el resultado cuando empieza la conversión
-      _cantidadConversion = null;
-    });
+    if (confirmado != true || !mounted) return;
+    await _cambiarDivisa(nuevaDivisa);
+  }
 
-    try {
-      //final double amount = double.parse(_montoController.text);
-      final ExchangeRate exchangeRate =
-          await _currencyService.getChangeRate(divisaActual!, tipoCambio);
-      setState(() {
-        //_result = amount * exchangeRate.cantidad;
-        //_conversorModel = ConversorModel(cantidadConversion: amount);
-        _cantidadConversion = exchangeRate.cantidad;
-      });
-    } catch (e) {
-      print('Error: $e');
+  /// Obtiene la tasa y espera a que el backend termine de convertir cuentas,
+  /// movimientos, transferencias y pagos automáticos. Solo vuelve a Ajustes si
+  /// la operación tuvo éxito; si falla, avisa y permite reintentar.
+  Future<void> _cambiarDivisa(String nuevaDivisa) async {
+    if (_convirtiendo) return;
+    if (divisaActual == null) {
+      _mostrarAviso(
+        _cargandoCuentas
+            ? 'Espera a que se carguen tus cuentas.'
+            : 'No tienes cuentas para convertir.',
+        error: true,
+      );
+      return;
     }
+
+    setState(() => _convirtiendo = true);
+    try {
+      final ExchangeRate tasa =
+          await _currencyService.getChangeRate(divisaActual!, nuevaDivisa);
+      await CambiosDivisaController(
+        cantidadConversion: tasa.cantidad,
+        tipoMoneda: nuevaDivisa,
+      ).convertirDivisas();
+
+      if (!mounted) return;
+      setState(() => _convirtiendo = false);
+      _mostrarAviso('Divisa cambiada a $nuevaDivisa.', error: false);
+      // Ajustes vuelve a cargar las cuentas en su initState y el controlador
+      // ya invalidó la caché offline, así que se ve la nueva moneda al volver.
+      context.go('/settings');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _convirtiendo = false);
+      _mostrarAviso(_mensajeError(e), error: true);
+    }
+  }
+
+  void _mostrarAviso(String mensaje, {required bool error}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(mensaje),
+        backgroundColor: error ? Colors.red : Colors.green,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  /// Los errores del backend traen un mensaje útil; los de red se explican
+  /// aparte para no mostrar un texto técnico al usuario.
+  String _mensajeError(Object e) {
+    if (e is ApiException) return 'No se pudo cambiar la divisa: ${e.mensaje}';
+    if (ApiService.esFalloRed(e)) {
+      return 'Sin conexión. Revisa tu red e intenta de nuevo.';
+    }
+    return 'No se pudo cambiar la divisa: $e';
   }
 
   @override
   Widget build(BuildContext context) {
     widthPantalla = MediaQuery.of(context).size.width;
     return Scaffold(
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF044454),
-          title: const Text('Cambiar Divisas', style: TextStyle(color: Colors.white)),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () {
-              GoRouter.of(context).pushReplacement('/settings');
-            },
-          ),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF044454),
+        title: const Text(
+          'Cambiar Divisas',
+          style: TextStyle(color: Colors.white),
         ),
-        body: Container(
-          color: const Color(0xFF04242C),
-          child: ListView(
-            padding: const EdgeInsets.all(18),
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  width: widthPantalla * 0.1,
-                  height: 80,
-                  color: const Color(0xFF044454),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text(
-                        'Divisa Actual',
-                        style: TextStyle(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () {
+            GoRouter.of(context).pushReplacement('/settings');
+          },
+        ),
+      ),
+      body: Stack(
+        children: [
+          Container(
+            color: const Color(0xFF04242C),
+            child: ListView(
+              padding: const EdgeInsets.all(18),
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    width: widthPantalla * 0.1,
+                    height: 80,
+                    color: const Color(0xFF044454),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text(
+                          'Divisa Actual',
+                          style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.normal,
-                            color: Color.fromARGB(176, 255, 255, 255)),
-                      ),
-                      Text(
-                        '$divisaActual',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                            color: Color.fromARGB(176, 255, 255, 255),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Divider(
-                color: Colors.white,
-                thickness: 1.5,
-              ),
-              const SizedBox(height: 5),
-              const Text(
-                'Convertir a: ',
-                style: TextStyle(color: Colors.white, fontSize: 18),
-              ),
-              const SizedBox(height: 10),
-              divisasDisponibles('USD'),
-              const SizedBox(height: 5),
-              divisasDisponibles('EUR'),
-              const SizedBox(height: 5),
-              divisasDisponibles('GBP'),
-              const SizedBox(height: 5),
-              divisasDisponibles('CAD'),
-              const SizedBox(height: 5),
-              divisasDisponibles('PLN'),
-              const SizedBox(height: 5),
-              divisasDisponibles('COP'),
-            ],
-          ),
-        )
-        /* Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: _montoController,
-              style: const TextStyle(color: Colors.white),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Cantidad',
-                labelStyle: TextStyle(color: Colors.white),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                DropdownButton<String>(
-                  value: _from,
-                  items: <String>['USD', 'EUR', 'GBP', 'CAD', 'PLN', 'COP']
-                      .map((String value) {
-                    return DropdownMenuItem<String>(
-                      value: value,
-                      child: Text(
-                        value,
-                        style: TextStyle(color: Colors.black),
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (newValue) {
-                    setState(() {
-                      _from = newValue!;
-                    });
-                  },
-                ),
-                const Icon(Icons.arrow_forward),
-                DropdownButton<String>(
-                  value: _to,
-                  items: <String>['USD', 'EUR', 'GBP', 'CAD', 'PLN', 'COP']
-                      .map((String value) {
-                    return DropdownMenuItem<String>(
-                      value: value,
-                      child: Text(
-                        value,
-                        style: TextStyle(color: Colors.black),
-                      ),
-                    );
-                  }).toList(),
-                  focusColor: Colors.white,
-                  onChanged: (newValue) {
-                    setState(() {
-                      _to = newValue!;
-                    });
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : ElevatedButton(
-                    onPressed: () async {
-                      await _convertCurrency();
-
-                      CambiosDivisaController conversorModel =
-                          CambiosDivisaController(
-                              cantidadConversion: _cantidadConversion!,
-                              tipoMoneda: _to);
-                      /* CambiosDivisaController conversorModel =
-                          CambiosDivisaController(
-                              cantidadConversion: 1.0, tipoMoneda: _to); */
-                      conversorModel.convertirDivisas();
-
-                      //context.go('/');
-                    },
-                    child: const Text(
-                      'Convertir',
-                      style: TextStyle(color: Colors.black),
+                        Text(
+                          _cargandoCuentas
+                              ? 'Cargando…'
+                              : (divisaActual ?? '—'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-            const SizedBox(height: 16),
-            if (_result != null)
-              Text(
-                'Resultado: $_result $_to',
-                style: const TextStyle(fontSize: 24),
+                ),
+                const SizedBox(height: 10),
+                const Divider(
+                  color: Colors.white,
+                  thickness: 1.5,
+                ),
+                const SizedBox(height: 5),
+                const Text(
+                  'Convertir a: ',
+                  style: TextStyle(color: Colors.white, fontSize: 18),
+                ),
+                const SizedBox(height: 10),
+                divisasDisponibles('USD'),
+                const SizedBox(height: 5),
+                divisasDisponibles('EUR'),
+                const SizedBox(height: 5),
+                divisasDisponibles('GBP'),
+                const SizedBox(height: 5),
+                divisasDisponibles('CAD'),
+                const SizedBox(height: 5),
+                divisasDisponibles('PLN'),
+                const SizedBox(height: 5),
+                divisasDisponibles('COP'),
+              ],
+            ),
+          ),
+          // Velo que absorbe los toques mientras dura la conversión.
+          if (_convirtiendo)
+            const Positioned.fill(
+              child: ModalBarrier(
+                color: Colors.black54,
+                dismissible: false,
               ),
-          ],
-        ),
-      ), */
-        );
+            ),
+          if (_convirtiendo)
+            const Center(
+              child: CircularProgressIndicator(color: Color(0xFF00BFA5)),
+            ),
+        ],
+      ),
+    );
   }
 
   ClipRRect divisasDisponibles(String nuevaDivisa) {
@@ -238,13 +255,12 @@ class _ConversorDivisasState extends State<ConversorDivisas> {
         child: Container(
           color: const Color(0xFF044454),
           child: ListTile(
+            enabled: !_convirtiendo,
             title: Text(
               nuevaDivisa,
               style: const TextStyle(color: Colors.white),
             ),
-            onTap: () async {
-              showValidateOTP(context, nuevaDivisa);
-            },
+            onTap: _convirtiendo ? null : () => _confirmarCambio(nuevaDivisa),
           ),
         ),
       );
@@ -265,62 +281,4 @@ class _ConversorDivisasState extends State<ConversorDivisas> {
       );
     }
   }
-
-  showValidateOTP(BuildContext context, String nuevaDivisa) {
-    Widget cancelButton = ElevatedButton(
-      style: ButtonStyle(
-        backgroundColor: WidgetStateProperty.all<Color>(Colors.red),
-        shape: WidgetStateProperty.all(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-      ),
-      onPressed: () async {
-        Navigator.of(context).pop();
-      },
-      child: const Text("No", style: TextStyle(color: Colors.white)),
-    );
-
-    Widget continueButton = ElevatedButton(
-      style: ButtonStyle(
-        backgroundColor: WidgetStateProperty.all<Color>(Colors.green),
-        shape: WidgetStateProperty.all(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-      ),
-      onPressed: () async {
-        //Funciona correctamente el cambio de divisa
-        await _convertCurrency(nuevaDivisa);
-
-        CambiosDivisaController conversorModel = CambiosDivisaController(
-            cantidadConversion: _cantidadConversion!, tipoMoneda: nuevaDivisa);
-
-        conversorModel.convertirDivisas();
-        //Redirigir a la página de ajustes
-        GoRouter.of(context).go('/settings');
-      },
-      child: const Text("Si", style: TextStyle(color: Colors.white)),
-    );
-
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF044454),
-          title: const Text("¿Deseas cambiar la divisa?", style: TextStyle(color: Colors.white)),
-          content: Text('Divisa Elegida: $nuevaDivisa',
-              style: const TextStyle(
-                  color: Colors.white, fontSize: 16)),
-          actions: [
-            cancelButton,
-            continueButton,
-          ],
-        );
-      },
-    );
-  }
-
 }

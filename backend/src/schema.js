@@ -24,12 +24,21 @@ const COLECCIONES = [
         icono_cuenta: { bsonType: 'string' },
         saldo_inicial: decimal,
         saldo: decimal,
+        id_local: { bsonType: ['string', 'null'] },
         creada_en: { bsonType: 'date' },
         actualizada_en: { bsonType: 'date' },
       },
     },
     // El documento no define índices para cuentas; este acelera "mis cuentas".
-    indices: [{ campos: { uid: 1 }, opciones: { name: 'uid_1' }, extra: true }],
+    indices: [
+      { campos: { uid: 1 }, opciones: { name: 'uid_1' }, extra: true },
+      {
+        campos: { uid: 1, id_local: 1 },
+        uso: 'Idempotencia en sincronización offline',
+        // Único solo cuando id_local es texto; los documentos sin él no chocan.
+        opciones: { unique: true, partialFilterExpression: { id_local: { $type: 'string' } } },
+      },
+    ],
   },
   {
     nombre: 'transacciones',
@@ -101,9 +110,17 @@ const COLECCIONES = [
         fecha: { bsonType: 'date' },
         transaccion_salida_id: { bsonType: 'objectId' },
         transaccion_entrada_id: { bsonType: 'objectId' },
+        id_local: { bsonType: ['string', 'null'] },
       },
     },
-    indices: [{ campos: { uid: 1, fecha: -1 }, extra: true }],
+    indices: [
+      { campos: { uid: 1, fecha: -1 }, extra: true },
+      {
+        campos: { uid: 1, id_local: 1 },
+        uso: 'Idempotencia en sincronización offline',
+        opciones: { unique: true, partialFilterExpression: { id_local: { $type: 'string' } } },
+      },
+    ],
   },
   {
     nombre: 'categorias',
@@ -119,9 +136,18 @@ const COLECCIONES = [
         tipo_categoria: { enum: ['ingreso', 'gasto'] },
         icono_categoria: { bsonType: 'string' },
         color_categoria: { bsonType: 'string' },
+        id_local: { bsonType: ['string', 'null'] },
       },
     },
-    indices: [{ campos: { uid: 1, tipo_categoria: 1 }, extra: true }],
+    indices: [
+      { campos: { uid: 1, tipo_categoria: 1 }, extra: true },
+      {
+        campos: { uid: 1, id_local: 1 },
+        uso: 'Idempotencia en sincronización offline',
+        // Las categorías del sistema (uid null, sin id_local) quedan fuera.
+        opciones: { unique: true, partialFilterExpression: { id_local: { $type: 'string' } } },
+      },
+    ],
   },
 
   // ---------------- colecciones_nuevas ----------------
@@ -216,6 +242,83 @@ const COLECCIONES = [
       },
     },
     indices: [{ campos: { uid: 1 }, opciones: { unique: true } }],
+  },
+  {
+    // Pagos programados (sección 3). El scheduler del backend los ejecuta:
+    // cada ocurrencia crea una transacción con pago_automatico_id e id_local.
+    nombre: 'transacciones_automaticas',
+    grupo: 'colecciones_nuevas',
+    validador: {
+      bsonType: 'object',
+      required: ['uid', 'cuenta_id', 'nombre', 'tipo', 'monto', 'moneda', 'categoria', 'frecuencia', 'fecha_inicio', 'proxima_fecha', 'ultima_ejecucion', 'activa', 'creado_en', 'actualizado_en'],
+      properties: {
+        _id: { bsonType: 'objectId' },
+        uid: { bsonType: 'string' },
+        cuenta_id: { bsonType: 'objectId' },
+        nombre: { bsonType: 'string' },
+        tipo: { enum: ['ingreso', 'gasto'] },
+        monto: decimal,
+        moneda: iso4217,
+        categoria: {
+          bsonType: ['object', 'null'],
+          properties: {
+            id: { bsonType: ['objectId', 'null'] },
+            nombre_categoria: { bsonType: 'string' },
+            color_categoria: { bsonType: 'string' },
+          },
+        },
+        frecuencia: { enum: ['unica', 'diaria', 'semanal', 'mensual', 'anual'] },
+        fecha_inicio: { bsonType: 'date' },
+        // null cuando ya no quedan ocurrencias (frecuencia "unica").
+        proxima_fecha: { bsonType: ['date', 'null'] },
+        ultima_ejecucion: { bsonType: ['date', 'null'] },
+        activa: { bsonType: 'bool' },
+        creado_en: { bsonType: 'date' },
+        actualizado_en: { bsonType: 'date' },
+      },
+    },
+    indices: [{ campos: { uid: 1, activa: 1, proxima_fecha: 1 }, uso: 'Scheduler: pagos vencidos por usuario' }],
+  },
+  {
+    // Recordatorios de la app. En esta fase solo se guardan; la notificación
+    // local la programa el teléfono.
+    nombre: 'recordatorios',
+    grupo: 'colecciones_nuevas',
+    validador: {
+      bsonType: 'object',
+      required: ['uid', 'titulo', 'descripcion', 'fecha_recordatorio', 'activo', 'creado_en', 'actualizado_en'],
+      properties: {
+        _id: { bsonType: 'objectId' },
+        uid: { bsonType: 'string' },
+        titulo: { bsonType: 'string' },
+        descripcion: { bsonType: 'string' },
+        fecha_recordatorio: { bsonType: 'date' },
+        activo: { bsonType: 'bool' },
+        creado_en: { bsonType: 'date' },
+        actualizado_en: { bsonType: 'date' },
+      },
+    },
+    indices: [{ campos: { uid: 1, activo: 1, fecha_recordatorio: 1 } }],
+  },
+  {
+    // Un documento por usuario y día con el patrimonio total. Lo genera el
+    // scheduler; /reportes/saldo-diario lo lee y solo usa la aggregation como
+    // respaldo/backfill (ver src/saldos.js).
+    nombre: 'saldos_diarios',
+    grupo: 'colecciones_nuevas',
+    validador: {
+      bsonType: 'object',
+      required: ['uid', 'fecha', 'saldo_total', 'moneda', 'actualizado_en'],
+      properties: {
+        _id: { bsonType: 'objectId' },
+        uid: { bsonType: 'string' },
+        fecha: { bsonType: 'date' },
+        saldo_total: decimal,
+        moneda: iso4217,
+        actualizado_en: { bsonType: 'date' },
+      },
+    },
+    indices: [{ campos: { uid: 1, fecha: 1 }, opciones: { unique: true } }],
   },
 ];
 

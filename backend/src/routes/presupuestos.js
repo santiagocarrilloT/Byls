@@ -2,6 +2,7 @@ const express = require('express');
 const { getDb } = require('../db');
 const { HttpError, dec, num, oid, fecha, moneda, serializar, ah } = require('../utils');
 const { preferencias } = require('../movimientos');
+const { invalidar } = require('../cache');
 
 const r = express.Router();
 const col = () => getDb().collection('presupuestos');
@@ -143,7 +144,9 @@ r.post('/', ah(async (req, res) => {
     actualizado_en: ahora,
   };
   const { insertedId } = await col().insertOne(doc);
-  res.status(201).json(serializar(await evaluar({ _id: insertedId, ...doc })));
+  const creado = await evaluar({ _id: insertedId, ...doc });
+  await invalidar('rep', req.uid);
+  res.status(201).json(serializar(creado));
 }));
 
 // PUT /api/presupuestos/:id
@@ -163,19 +166,24 @@ r.put('/:id', ah(async (req, res) => {
   if (b.ingreso_periodo !== undefined) set.ingreso_periodo = dec(b.ingreso_periodo);
   if (b.categorias !== undefined) set.categorias = await categoriasPresupuesto(req.uid, b.categorias);
   await col().updateOne({ _id: actual._id }, { $set: set });
-  res.json(serializar(await evaluar({ ...actual, ...set })));
+  const evaluado = await evaluar({ ...actual, ...set });
+  await invalidar('rep', req.uid);
+  res.json(serializar(evaluado));
 }));
 
 // POST /api/presupuestos/:id/evaluar -> fuerza el recálculo
 r.post('/:id/evaluar', ah(async (req, res) => {
   const p = await col().findOne({ _id: oid(req.params.id), uid: req.uid });
   if (!p) throw new HttpError(404, 'Presupuesto no encontrado');
-  res.json(serializar(await evaluar(p)));
+  const evaluado = await evaluar(p);
+  await invalidar('rep', req.uid);
+  res.json(serializar(evaluado));
 }));
 
 r.delete('/:id', ah(async (req, res) => {
   const { deletedCount } = await col().deleteOne({ _id: oid(req.params.id), uid: req.uid });
   if (!deletedCount) throw new HttpError(404, 'Presupuesto no encontrado');
+  await invalidar('rep', req.uid);
   res.json({ ok: true });
 }));
 

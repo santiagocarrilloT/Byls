@@ -3,6 +3,7 @@ const { getDb } = require('../db');
 const { HttpError, dec, num, oid, oidONull, fecha, tipoMovimiento, serializar, filtroFecha, ah } = require('../utils');
 const { enTransaccion, cuentaDelUsuario, resolverCategoria, montoBase, signo, moverSaldo } = require('../movimientos');
 const { evaluarPorFecha } = require('./presupuestos');
+const { invalidar } = require('../cache');
 
 // Tras cada gasto se re-evalúan los presupuestos de esa fecha (RF-21). No bloquea la respuesta.
 function reevaluar(uid, ...fechas) {
@@ -73,6 +74,7 @@ r.post('/', ah(async (req, res) => {
     return { doc: { _id: insertedId, ...doc }, repetida: false };
   });
   if (!resultado.repetida && tipo === 'gasto') reevaluar(req.uid, resultado.doc.fecha);
+  if (!resultado.repetida) await invalidar('rep', req.uid);
   res.status(resultado.repetida ? 200 : 201).json(serializar(resultado.doc));
 }));
 
@@ -114,6 +116,7 @@ r.put('/:id', ah(async (req, res) => {
   });
   reevaluar(req.uid, doc.fecha, doc.fecha_anterior);
   delete doc.fecha_anterior;
+  await invalidar('rep', req.uid);
   res.json(serializar(doc));
 }));
 
@@ -128,6 +131,7 @@ r.delete('/:id', ah(async (req, res) => {
     return t;
   });
   if (borrada.tipo === 'gasto') reevaluar(req.uid, borrada.fecha);
+  await invalidar('rep', req.uid);
   res.json({ ok: true });
 }));
 
@@ -142,6 +146,7 @@ r.delete('/', ah(async (req, res) => {
     const { deletedCount } = await col().deleteMany({ _id: { $in: lista.map((t) => t._id) } }, { session });
     return deletedCount;
   });
+  await invalidar('rep', req.uid);
   res.json({ ok: true, borradas });
 }));
 

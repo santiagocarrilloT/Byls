@@ -53,6 +53,11 @@ class IncomeModel {
 
   bool get esIngreso => tipoTransaccion.toLowerCase() == 'ingreso';
 
+  /// ObjectId de la categoría embebida (RF-12). Alias de [idCategoria] con el
+  /// nombre que usa el backend en el query param `?categoria_id=`.
+  /// Puede ser null en transacciones históricas creadas solo por nombre.
+  String? get categoriaId => idCategoria;
+
   // Getters usados en home.dart
   DateTime get fecha => fechaTransaccion;
   String get nombreTransaccion => descripcion ?? 'Transacción';
@@ -68,28 +73,38 @@ class IncomeModel {
     return _lista(await ApiService.get('/transacciones'));
   }
 
-  // Transacciones de una cuenta
-  static Future<List<IncomeModel>> getTransacciones(String idCuenta) async {
-    return _lista(await ApiService.get('/transacciones', query: {'cuenta_id': idCuenta}));
+  // Transacciones de una cuenta (RF-12: [categoriaId] opcional)
+  static Future<List<IncomeModel>> getTransacciones(String idCuenta,
+      {String? categoriaId}) async {
+    return _lista(await ApiService.get('/transacciones', query: {
+      'cuenta_id': idCuenta,
+      if (categoriaId != null) 'categoria_id': categoriaId,
+    }));
   }
 
-  // Periodo: 'Día' | 'Semana' | 'Mes' | 'Año'
-  static Future<List<IncomeModel>> getTransaccionesFiltradasPorPeriodo(String periodo) async {
+  // Periodo: 'Día' | 'Semana' | 'Mes' | 'Año' (RF-12: [categoriaId] opcional)
+  static Future<List<IncomeModel>> getTransaccionesFiltradasPorPeriodo(
+      String periodo,
+      {String? categoriaId}) async {
     const validos = ['Día', 'Semana', 'Mes', 'Año'];
     if (!validos.contains(periodo)) throw ArgumentError('Periodo no válido');
-    return _lista(await ApiService.get('/transacciones', query: {'periodo': periodo}));
+    return _lista(await ApiService.get('/transacciones', query: {
+      'periodo': periodo,
+      if (categoriaId != null) 'categoria_id': categoriaId,
+    }));
   }
 
   // Transacciones de una cuenta en un periodo; month (1-12) / year opcionales
   static Future<List<IncomeModel>> transaccionesFiltradasPeriodoPersonalizado(
       String periodo, String cuentaId,
-      {int? month, int? year}) async {
+      {int? month, int? year, String? categoriaId}) async {
     const validos = ['Día', 'Semana', 'Mes', 'Año'];
     return _lista(await ApiService.get('/transacciones', query: {
       'cuenta_id': cuentaId,
       'periodo': validos.contains(periodo) ? periodo : 'Todos',
       'mes': periodo == 'Mes' ? month : null,
       'anio': periodo == 'Año' ? year : null,
+      if (categoriaId != null) 'categoria_id': categoriaId,
     }));
   }
 }

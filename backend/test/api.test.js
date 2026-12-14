@@ -3,6 +3,8 @@
 // Usa una base de datos de prueba aparte; NO la apuntes a "finanzas" de producción.
 process.env.AUTH_PROVIDER = 'mongo';
 process.env.JWT_SECRET = 'secreto-de-prueba-'.padEnd(64, 'x');
+// Sin Redis en las pruebas: la caché es opcional y solo añadiría estado entre casos.
+process.env.REDIS_URL = '';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connect, close, getDb } = require('../src/db');
@@ -26,7 +28,11 @@ test.before(async () => {
   server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
-test.after(async () => { server.close(); await close(); });
+test.after(async () => {
+  server.close();
+  await require('../src/cache').cerrar();
+  await close();
+});
 
 test('autenticación con usuarios en MongoDB', async () => {
   const reg = await api('POST', '/auth/registro', { email: 'Ana@Correo.com', password: 'secreta1' }, null);
@@ -139,4 +145,384 @@ test('flujo completo: cuentas, movimientos, transferencias, reportes y presupues
   // validación de entrada
   assert.equal((await api('POST', '/transacciones', { cuenta_id: a._id, tipo: 'regalo', monto: 1 })).status, 400);
   assert.equal((await api('POST', '/transacciones', { cuenta_id: 'abc', tipo: 'gasto', monto: 1 })).status, 400);
+});
+
+test('pagos automáticos, recordatorios y saldos diarios', async () => {
+  const { ejecutarPagosVencidos, generarSaldosDiarios } = require('../src/scheduler');
+  const db = getDb();
+
+  // ---------------- recordatorios ----------------
+  assert.equal((await api('POST', '/recordatorios', { titulo: 'Pagar luz' })).status, 400, 'falta la fecha');
+  assert.equal((await api('POST', '/recordatorios', { fecha_recordatorio: new Date().toISOString() })).status, 400, 'falta el título');
+  const rec = await api('POST', '/recordatorios', { titulo: 'Pagar luz', fecha_recordatorio: '2026-12-20T10:00:00Z' });
+  assert.equal(rec.status, 201);
+  assert.equal(rec.json.activo, true);
+  assert.equal(rec.json.descripcion, '');
+  assert.equal((await api('GET', '/recordatorios?activo=true')).json.length, 1);
+  assert.equal((await api('PATCH', `/recordatorios/${rec.json._id}/activo`, { activo: 'no' })).status, 400);
+  assert.equal((await api('PATCH', `/recordatorios/${rec.json._id}/activo`, { activo: false })).json.activo, false);
+  assert.equal((await api('GET', '/recordatorios?activo=false')).json.length, 1);
+  assert.equal((await api('PUT', `/recordatorios/${rec.json._id}`, { titulo: 'Pagar luz y agua' })).json.titulo, 'Pagar luz y agua');
+  assert.equal((await api('GET', `/recordatorios/${rec.json._id}`, null, TOKEN_OTRO)).status, 404, 'aislamiento entre usuarios');
+  assert.equal((await api('DELETE', `/recordatorios/${rec.json._id}`)).status, 200);
+  assert.equal((await api('GET', `/recordatorios/${rec.json._id}`)).status, 404);
+
+  // ---------------- pagos automáticos: CRUD ----------------
+  const cuenta = (await api('POST', '/cuentas', { nombre_cuenta: 'Pagos', saldo: 100000, moneda: 'COP' })).json;
+  assert.equal((await api('POST', '/pagos-automaticos', { cuenta_id: cuenta._id, nombre: 'X', tipo: 'gasto', monto: 0 })).status, 400);
+  assert.equal((await api('POST', '/pagos-automaticos', { cuenta_id: cuenta._id, nombre: 'X', tipo: 'gasto', monto: 10, frecuencia: 'cada rato' })).status, 400);
+  assert.equal((await api('POST', '/pagos-automaticos', { cuenta_id: '64b000000000000000000000', nombre: 'X', tipo: 'gasto', monto: 10 })).status, 404, 'cuenta ajena');
+
+  const hoy = new Date();
+  const inicioMes = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), 1));
+  const pago = await api('POST', '/pagos-automaticos', {
+    cuenta_id: cuenta._id,
+    nombre: 'Arriendo',
+    tipo: 'gasto',
+    monto: 50000,
+    nombre_categoria: 'Renta',
+    frecuencia: 'mensual',
+    fecha_inicio: inicioMes.toISOString(),
+  });
+  assert.equal(pago.status, 201);
+  assert.equal(pago.json.moneda, 'COP', 'la moneda sale de la cuenta');
+  assert.equal(pago.json.categoria.nombre_categoria, 'Renta');
+  assert.equal(pago.json.activa, true);
+  assert.equal(pago.json.ultima_ejecucion, null);
+  assert.equal(pago.json.proxima_fecha, inicioMes.toISOString());
+
+  assert.equal((await api('GET', `/pagos-automaticos/${pago.json._id}`, null, TOKEN_OTRO)).status, 404, 'aislamiento entre usuarios');
+  assert.equal((await api('GET', '/pagos-automaticos', null, TOKEN_OTRO)).json.length, 0);
+
+  // Ejecución manual: crea la transacción con pago_automatico_id e id_local determinista.
+  const ejecutado = await api('POST', `/pagos-automaticos/${pago.json._id}/ejecutar`);
+  assert.equal(ejecutado.status, 201);
+  assert.equal(ejecutado.json.pago_automatico_id, pago.json._id);
+  const idLocal = `auto-${pago.json._id}-${inicioMes.toISOString().slice(0, 10)}`;
+  assert.equal(ejecutado.json.id_local, idLocal);
+  assert.equal((await api('GET', `/cuentas/${cuenta._id}/saldo`)).json.saldo, 50000);
+
+  const reprogramado = (await api('GET', `/pagos-automaticos/${pago.json._id}`)).json;
+  assert.equal(reprogramado.ultima_ejecucion, inicioMes.toISOString());
+  assert.ok(new Date(reprogramado.proxima_fecha) > new Date(reprogramado.fecha_inicio), 'avanza a la siguiente ocurrencia');
+  assert.equal(reprogramado.activa, true);
+
+  // ---------------- scheduler: vencido, reintento y catch-up ----------------
+  const ayer = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const unico = (await api('POST', '/pagos-automaticos', {
+    cuenta_id: cuenta._id,
+    nombre: 'Café',
+    tipo: 'gasto',
+    monto: 5000,
+    nombre_categoria: 'Alimentación',
+    frecuencia: 'unica',
+    fecha_inicio: ayer.toISOString(),
+  })).json;
+
+  const r1 = await ejecutarPagosVencidos();
+  assert.ok(r1.ejecutados >= 1, 'ejecuta el pago de una sola vez vencido');
+  const unicoDespues = (await api('GET', `/pagos-automaticos/${unico._id}`)).json;
+  assert.equal(unicoDespues.activa, false);
+  assert.equal(unicoDespues.proxima_fecha, null);
+  assert.equal((await api('GET', `/cuentas/${cuenta._id}/saldo`)).json.saldo, 45000);
+
+  // reintento: ya no hay nada vencido y el saldo no cambia
+  const r2 = await ejecutarPagosVencidos();
+  assert.equal(r2.ejecutados, 0);
+  assert.equal((await api('GET', `/cuentas/${cuenta._id}/saldo`)).json.saldo, 45000);
+
+  // replay de una ocurrencia ya aplicada: el id_local evita duplicar el saldo
+  const replay = (await api('POST', '/pagos-automaticos', {
+    cuenta_id: cuenta._id,
+    nombre: 'Gimnasio',
+    tipo: 'gasto',
+    monto: 20000,
+    nombre_categoria: 'Salud',
+    frecuencia: 'unica',
+    fecha_inicio: ayer.toISOString(),
+  })).json;
+  const idReplay = `auto-${replay._id}-${ayer.toISOString().slice(0, 10)}`;
+  await api('POST', '/transacciones', { cuenta_id: cuenta._id, tipo: 'gasto', monto: 20000, id_local: idReplay, nombre_categoria: 'Salud' });
+  const r3 = await ejecutarPagosVencidos();
+  assert.equal(r3.repetidos, 1, 'encuentra la ocurrencia ya aplicada');
+  assert.equal((await api('GET', `/pagos-automaticos/${replay._id}`)).json.activa, false, 'igualmente avanza/cierra el pago');
+
+  // catch-up: 3 días atrasado + hoy = 4 ocurrencias
+  const diario = (await api('POST', '/pagos-automaticos', {
+    cuenta_id: cuenta._id,
+    nombre: 'Transporte',
+    tipo: 'gasto',
+    monto: 1000,
+    nombre_categoria: 'Transporte',
+    frecuencia: 'diaria',
+    fecha_inicio: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 60000).toISOString(),
+  })).json;
+  const saldoAntes = (await api('GET', `/cuentas/${cuenta._id}/saldo`)).json.saldo;
+  await ejecutarPagosVencidos();
+  const saldoDespues = (await api('GET', `/cuentas/${cuenta._id}/saldo`)).json.saldo;
+  assert.equal(saldoAntes - saldoDespues, 4000, 'una transacción por cada día atrasado');
+  const generadas = await db.collection('transacciones').find({ pago_automatico_id: new (require('mongodb').ObjectId)(diario._id) }).toArray();
+  assert.equal(generadas.length, 4);
+  assert.equal(new Set(generadas.map((t) => t.id_local)).size, 4, 'cada ocurrencia tiene su propio id_local');
+
+  // ---------------- saldos diarios ----------------
+  const uid = pago.json.uid;
+  await db.collection('saldos_diarios').deleteMany({ uid }); // el flujo anterior ya hizo backfill
+  await generarSaldosDiarios();
+  await generarSaldosDiarios(); // el índice único evita duplicar el día
+  const snapshots = await db.collection('saldos_diarios').find({ uid }).toArray();
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].moneda, 'COP');
+  const totalCuentas = (await api('GET', '/cuentas')).json.reduce((a, c) => a + c.saldo, 0);
+  assert.ok(Math.abs(Number(snapshots[0].saldo_total.toString()) - totalCuentas) < 1e-6);
+
+  // Si el historial no está completo, el reporte calcula con la aggregation y
+  // hace backfill de los días que falten.
+  await db.collection('saldos_diarios').deleteMany({ uid });
+  const saldoDiario = (await api('GET', '/reportes/saldo-diario')).json;
+  assert.ok(saldoDiario.length >= 1);
+  const rellenados = await db.collection('saldos_diarios').countDocuments({ uid });
+  assert.equal(rellenados, saldoDiario.length, 'rellena los días calculados');
+
+  // Con el historial completo, el reporte responde desde la colección.
+  const { Decimal128 } = require('mongodb');
+  const ultimo = await db.collection('saldos_diarios').find({ uid }).sort({ fecha: -1 }).limit(1).next();
+  await db.collection('saldos_diarios').updateOne({ uid, fecha: ultimo.fecha }, { $set: { saldo_total: Decimal128.fromString('123456') } });
+  const desdeColeccion = (await api('GET', '/reportes/saldo-diario')).json;
+  assert.equal(desdeColeccion.at(-1).total, 123456);
+
+  // ---------------- efectos en cuentas ----------------
+  const conversion = await api('POST', '/cuentas/convertir-divisa', { moneda: 'USD', tasa: 0.5 });
+  assert.ok(conversion.json.pagos_automaticos >= 1, 'la conversión también pasa los pagos a la nueva moneda');
+  const pagoUsd = (await api('GET', `/pagos-automaticos/${pago.json._id}`)).json;
+  assert.equal(pagoUsd.moneda, 'USD');
+  assert.equal(pagoUsd.monto, 25000);
+
+  const borrada = await api('DELETE', `/cuentas/${cuenta._id}`);
+  assert.ok(borrada.json.pagos_automaticos_borrados >= 1);
+  assert.equal((await api('GET', '/pagos-automaticos')).json.length, 0);
+});
+
+test('reportes por cuenta, filtro cuenta_id e idempotencia de cuentas/categorías/transferencias', async () => {
+  const token = (await api('POST', '/auth/registro', { email: 'fase3@correo.com', password: 'secreta3' }, null)).json.token;
+  const a = (await api('POST', '/cuentas', { nombre_cuenta: 'Efectivo', saldo: 500000, moneda: 'COP', tipo_cuenta: 'efectivo' }, token)).json;
+  const b = (await api('POST', '/cuentas', { nombre_cuenta: 'Banco', saldo: 100000, moneda: 'COP' }, token)).json;
+
+  await api('POST', '/transacciones', { cuenta_id: a._id, tipo: 'gasto', monto: 30000, nombre_categoria: 'Alimentación' }, token);
+  await api('POST', '/transacciones', { cuenta_id: a._id, tipo: 'ingreso', monto: 100000, nombre_categoria: 'Salario' }, token);
+  await api('POST', '/transacciones', { cuenta_id: b._id, tipo: 'gasto', monto: 20000, nombre_categoria: 'Transporte' }, token);
+
+  // transferencia idempotente: el reintento no duplica ni vuelve a mover saldos
+  const tr = await api('POST', '/transferencias', { cuenta_origen_id: a._id, cuenta_destino_id: b._id, monto: 50000, id_local: 'tr-1' }, token);
+  assert.equal(tr.status, 201);
+  const trRep = await api('POST', '/transferencias', { cuenta_origen_id: a._id, cuenta_destino_id: b._id, monto: 50000, id_local: 'tr-1' }, token);
+  assert.equal(trRep.status, 200);
+  assert.equal(trRep.json._id, tr.json._id);
+  assert.equal((await api('GET', `/transferencias?cuenta_id=${a._id}`, null, token)).json.length, 1, 'el reintento no duplica la transferencia');
+  assert.equal(await getDb().collection('transacciones').countDocuments({ uid: tr.json.uid, tipo: 'transferencia' }), 2);
+  assert.equal((await api('GET', `/cuentas/${a._id}/saldo`, null, token)).json.saldo, 500000 - 30000 + 100000 - 50000, 'el reintento no vuelve a mover el saldo');
+
+  // ?cuenta_id= real en resumen y categorias
+  const resumenA = (await api('GET', `/reportes/resumen?periodo=Año&cuenta_id=${a._id}`, null, token)).json;
+  assert.equal(resumenA.ingresos, 100000);
+  assert.equal(resumenA.gastos, 30000);
+  assert.equal(resumenA.balance, 70000);
+  assert.equal(resumenA.cantidad, 2);
+  const resumenTodos = (await api('GET', '/reportes/resumen?periodo=Año', null, token)).json;
+  assert.equal(resumenTodos.gastos, 50000);
+  assert.equal(resumenTodos.cantidad, 3, 'las transferencias no cuentan como movimiento');
+
+  const catA = (await api('GET', `/reportes/categorias?periodo=Año&cuenta_id=${a._id}`, null, token)).json;
+  assert.equal(catA.length, 1);
+  assert.equal(catA[0].nombre_categoria, 'Alimentación');
+  assert.equal(catA[0].total, 30000);
+  assert.equal((await api('GET', '/reportes/resumen?cuenta_id=abc', null, token)).status, 400);
+  assert.equal((await api('GET', '/reportes/por-cuenta?periodo=Año', null, TOKEN_OTRO)).json.length, 0, 'aislamiento entre usuarios');
+
+  // pastel por cuenta (RF-24)
+  const porCuenta = (await api('GET', '/reportes/por-cuenta?periodo=Año', null, token)).json;
+  assert.equal(porCuenta.length, 2);
+  assert.equal(porCuenta[0].cuenta_id, a._id, 'ordena por gastos desc');
+  assert.equal(porCuenta[0].nombre_cuenta, 'Efectivo');
+  assert.equal(porCuenta[0].ingresos, 100000);
+  assert.equal(porCuenta[0].gastos, 30000);
+  assert.equal(porCuenta[0].balance, 70000);
+  assert.equal(porCuenta[0].cantidad, 2);
+  assert.equal(porCuenta[0].moneda_base, 'COP');
+  assert.equal(porCuenta[1].cuenta_id, b._id);
+  assert.equal(porCuenta[1].gastos, 20000);
+  assert.equal(porCuenta[1].cantidad, 1);
+  const soloB = (await api('GET', `/reportes/por-cuenta?periodo=Año&cuenta_id=${b._id}`, null, token)).json;
+  assert.equal(soloB.length, 1);
+  assert.equal(soloB[0].cuenta_id, b._id);
+
+  // idempotencia de cuentas
+  const c1 = await api('POST', '/cuentas', { nombre_cuenta: 'Ahorro', saldo: 0, moneda: 'COP', id_local: 'cuenta-1' }, token);
+  assert.equal(c1.status, 201);
+  const c2 = await api('POST', '/cuentas', { nombre_cuenta: 'Ahorro', saldo: 0, moneda: 'COP', id_local: 'cuenta-1' }, token);
+  assert.equal(c2.status, 200);
+  assert.equal(c2.json._id, c1.json._id);
+  // sin id_local no chocan con el índice único parcial
+  await api('POST', '/cuentas', { nombre_cuenta: 'Sin id 1', saldo: 0, moneda: 'COP' }, token);
+  await api('POST', '/cuentas', { nombre_cuenta: 'Sin id 2', saldo: 0, moneda: 'COP' }, token);
+  assert.equal((await api('GET', '/cuentas', null, token)).json.length, 5, 'a, b, Ahorro y dos sin id_local');
+  // el mismo id_local de otro usuario crea un documento distinto (scope por uid)
+  const otro = await api('POST', '/cuentas', { nombre_cuenta: 'Otra', saldo: 0, moneda: 'COP', id_local: 'cuenta-1' }, TOKEN_OTRO);
+  assert.equal(otro.status, 201);
+  assert.notEqual(otro.json._id, c1.json._id);
+
+  // idempotencia de categorías
+  const cat1 = await api('POST', '/categorias', { nombre_categoria: 'Gym', tipo_categoria: 'gasto', id_local: 'cat-1' }, token);
+  assert.equal(cat1.status, 201);
+  const cat2 = await api('POST', '/categorias', { nombre_categoria: 'Gym', tipo_categoria: 'gasto', id_local: 'cat-1' }, token);
+  assert.equal(cat2.status, 200);
+  assert.equal(cat2.json._id, cat1.json._id);
+  assert.equal((await api('GET', '/categorias?solo_usuario=true', null, token)).json.length, 1, 'el reintento no duplica la categoría');
+});
+
+test('tasas de cambio: consulta externa (Frankfurter), upsert y respaldo con la última tasa', async () => {
+  const http = require('node:http');
+  const peticiones = [];
+  // Stub de Frankfurter v2: solo cotiza USD->COP; el resto responde 404.
+  const stub = http.createServer((req, res) => {
+    peticiones.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v2/rate/USD/COP') {
+      res.end(JSON.stringify({ date: '2026-01-01', base: 'USD', quote: 'COP', rate: 4000 }));
+    } else {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: 'not found' }));
+    }
+  });
+  await new Promise((ok) => stub.listen(0, '127.0.0.1', ok));
+  process.env.FRANKFURTER_API_URL = `http://127.0.0.1:${stub.address().port}/v2`;
+  try {
+    const r1 = await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP&actualizar=true');
+    assert.equal(r1.status, 200);
+    assert.equal(r1.json.tasa, 4000);
+    assert.equal(r1.json.fuente, 'frankfurter');
+    assert.match(peticiones[0], /\/v2\/rate\/USD\/COP$/);
+    const filtro = { moneda_origen: 'USD', moneda_destino: 'COP' };
+    assert.equal(await getDb().collection('tasas_cambio').countDocuments(filtro), 1);
+
+    // segundo llamado: hace upsert de la tasa del día, no duplica
+    const r2 = await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP&actualizar=true');
+    assert.equal(r2.status, 200);
+    assert.equal(await getDb().collection('tasas_cambio').countDocuments(filtro), 1);
+
+    // sin actualizar: lee la tasa guardada
+    assert.equal((await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP')).json.tasa, 4000);
+
+    // mismo par: identidad, sin llamar a la API externa
+    const antes = peticiones.length;
+    const identidad = await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=USD&actualizar=true');
+    assert.equal(identidad.json.tasa, 1);
+    assert.equal(peticiones.length, antes);
+
+    // la API no cotiza el par y no hay tasa previa -> 502
+    assert.equal((await api('GET', '/tasas-cambio?moneda_origen=EUR&moneda_destino=JPY&actualizar=true')).status, 502);
+
+    // con una tasa previa, si la API falla se devuelve la última guardada
+    await api('POST', '/tasas-cambio', { moneda_origen: 'EUR', moneda_destino: 'JPY', tasa: 160 });
+    process.env.FRANKFURTER_API_URL = 'http://127.0.0.1:1/v2';
+    const stale = await api('GET', '/tasas-cambio?moneda_origen=EUR&moneda_destino=JPY&actualizar=true');
+    assert.equal(stale.status, 200);
+    assert.equal(stale.json.tasa, 160);
+    assert.equal((await api('GET', '/tasas-cambio?moneda_origen=GBP&moneda_destino=CHF&actualizar=true')).status, 502);
+    assert.equal((await api('GET', '/tasas-cambio?actualizar=true')).status, 400);
+  } finally {
+    await new Promise((ok) => stub.close(ok));
+    delete process.env.FRANKFURTER_API_URL;
+  }
+});
+
+test('presupuestos: consulta, evaluación, notificación única y evolución', async () => {
+  const token = (await api('POST', '/auth/registro', { email: 'presu@correo.com', password: 'secreta4' }, null)).json.token;
+  const cuenta = (await api('POST', '/cuentas', { nombre_cuenta: 'Cuenta P', saldo: 1000000, moneda: 'COP' }, token)).json;
+  const cats = (await api('GET', '/categorias?tipo=gasto', null, token)).json;
+  const alim = cats.find((c) => c.nombre_categoria === 'Alimentación');
+  await api('POST', '/transacciones', { cuenta_id: cuenta._id, tipo: 'gasto', monto: 30000, nombre_categoria: 'Alimentación' }, token);
+
+  const hoy = new Date();
+  const p = (await api('POST', '/presupuestos', {
+    nombre: 'Mes',
+    tipo_periodo: 'mensual',
+    periodo_inicio: new Date(hoy.getFullYear(), hoy.getMonth(), 1),
+    periodo_fin: new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0, 23, 59),
+    ingreso_periodo: 500000,
+    categorias: [{ categoria_id: alim._id, limite: 30000 }],
+  }, token)).json;
+  assert.equal(p.categorias[0].gastado, 30000);
+  assert.equal(p.categorias[0].estado, 'al_limite');
+  assert.equal(p.disponible_para_gastar, 470000);
+  assert.equal((await api('GET', '/presupuestos?vigentes=true', null, token)).json.length, 1);
+  assert.equal((await api('GET', `/presupuestos/${p._id}`, null, token)).json.nombre, 'Mes');
+  assert.equal((await api('GET', `/presupuestos/${p._id}`, null, TOKEN_OTRO)).status, 404, 'aislamiento entre usuarios');
+
+  const updated = (await api('PUT', `/presupuestos/${p._id}`, { ingreso_periodo: 600000, categorias: [{ categoria_id: alim._id, limite: 50000 }] }, token)).json;
+  assert.equal(updated.categorias[0].estado, 'cumplido');
+  assert.equal(updated.disponible_para_gastar, 570000);
+
+  // volver a al_limite no duplica la notificación ya creada
+  await api('PUT', `/presupuestos/${p._id}`, { categorias: [{ categoria_id: alim._id, limite: 30000 }] }, token);
+  await api('POST', `/presupuestos/${p._id}/evaluar`, null, token);
+  const notis = (await api('GET', '/notificaciones?leida=false', null, token)).json;
+  assert.equal(notis.length, 1);
+  assert.equal(notis[0].tipo, 'al_limite');
+
+  const evolucion = (await api('GET', '/reportes/evolucion-presupuestal', null, token)).json;
+  assert.equal(evolucion.length, 1);
+  assert.equal(evolucion[0].gastado, 30000);
+  assert.equal(evolucion[0].limite_total, 30000);
+  assert.equal(evolucion[0].categorias_excedidas, 0);
+  assert.ok(['mejora', 'desmejora', 'igual'].includes(evolucion[0].tendencia));
+
+  assert.equal((await api('DELETE', `/presupuestos/${p._id}`, null, token)).status, 200);
+  assert.equal((await api('GET', `/presupuestos/${p._id}`, null, token)).status, 404);
+});
+
+test('convertir-divisa: monto_base estable, tasa_aplicada reescalada y transferencias actualizadas', async () => {
+  const token = (await api('POST', '/auth/registro', { email: 'divisa@correo.com', password: 'secreta5' }, null)).json.token;
+  // tasa USD->COP para que la cuenta en USD guarde una tasa_aplicada no nula
+  await api('POST', '/tasas-cambio', { moneda_origen: 'USD', moneda_destino: 'COP', tasa: 4000 });
+  const a = (await api('POST', '/cuentas', { nombre_cuenta: 'COP', saldo: 1000000, moneda: 'COP' }, token)).json;
+  const b = (await api('POST', '/cuentas', { nombre_cuenta: 'COP 2', saldo: 0, moneda: 'COP' }, token)).json;
+  const usd = (await api('POST', '/cuentas', { nombre_cuenta: 'USD', saldo: 100, moneda: 'USD' }, token)).json;
+
+  await api('POST', '/transacciones', { cuenta_id: a._id, tipo: 'gasto', monto: 100000, nombre_categoria: 'Alimentación' }, token);
+  await api('POST', '/transacciones', { cuenta_id: usd._id, tipo: 'gasto', monto: 10, nombre_categoria: 'Alimentación' }, token);
+  const tr = (await api('POST', '/transferencias', { cuenta_origen_id: a._id, cuenta_destino_id: b._id, monto: 200000 }, token)).json;
+  assert.equal(tr.tasa_aplicada, null);
+
+  const r = await api('POST', '/cuentas/convertir-divisa', { moneda: 'USD', tasa: 0.001 }, token);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.transferencias, 1);
+  assert.ok(r.json.transacciones >= 3);
+
+  const cuentaA = (await api('GET', `/cuentas/${a._id}`, null, token)).json;
+  assert.equal(cuentaA.moneda, 'USD');
+  assert.ok(Math.abs(cuentaA.saldo - 700) < 1e-9);
+
+  const trDespues = (await api('GET', `/transferencias/${tr._id}`, null, token)).json;
+  assert.equal(trDespues.moneda_origen, 'USD');
+  assert.equal(trDespues.moneda_destino, 'USD');
+  assert.ok(Math.abs(trDespues.monto_origen - 200) < 1e-9);
+  assert.ok(Math.abs(trDespues.monto_destino - 200) < 1e-9);
+  assert.equal(trDespues.tasa_aplicada, null, 'la tasa destino/origen es invariante al escalar ambos lados');
+
+  const txsA = (await api('GET', `/transacciones?cuenta_id=${a._id}&incluir_transferencias=true`, null, token)).json;
+  const gastoA = txsA.find((t) => t.tipo === 'gasto');
+  assert.ok(Math.abs(gastoA.monto - 100) < 1e-9);
+  assert.equal(gastoA.monto_base, 100000, 'monto_base sigue en la moneda principal');
+  assert.equal(gastoA.moneda_base, 'COP');
+  assert.ok(Math.abs(gastoA.tasa_aplicada - 1000) < 1e-9, 'sin tasa previa queda 1/tasa');
+
+  const txUsd = (await api('GET', `/transacciones?cuenta_id=${usd._id}`, null, token)).json[0];
+  assert.ok(Math.abs(txUsd.monto - 0.01) < 1e-9);
+  assert.equal(txUsd.monto_base, 40000, 'monto_base no se reescala');
+  assert.ok(Math.abs(txUsd.tasa_aplicada - 4000000) < 1e-9, 'con tasa previa queda tasa/tasa_conversion');
+
+  // los reportes siguen en moneda principal: el gasto no cambia de valor
+  const resumen = (await api('GET', `/reportes/resumen?periodo=Año&cuenta_id=${a._id}`, null, token)).json;
+  assert.equal(resumen.gastos, 100000);
 });

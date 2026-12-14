@@ -1,30 +1,65 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:byls_app/services/supabase_service.dart';
-import 'package:byls_app/src/App.dart';
+
+import 'package:byls_app/services/offline/sync_service.dart';
+import 'package:byls_app/widgets/sync_banner.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(MyApp(supabaseService: SupabaseService()));
+  tearDown(() {
+    SyncService.online.value = true;
+    SyncService.pendientes.value = 0;
+    SyncService.sincronizando.value = false;
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  Future<void> montarBanner(WidgetTester tester) {
+    return tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(bottom: const SyncBanner()),
+      ),
+    ));
+  }
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('sin conexión muestra el aviso y el botón', (tester) async {
+    SyncService.online.value = false;
+    SyncService.pendientes.value = 2;
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await montarBanner(tester);
+
+    expect(find.text('Sin conexión · 2 cambios pendientes'), findsOneWidget);
+    expect(find.text('Sincronizar'), findsOneWidget);
+    expect(find.byIcon(Icons.cloud_off), findsOneWidget);
+  });
+
+  testWidgets('usa singular para un solo cambio', (tester) async {
+    SyncService.online.value = false;
+    SyncService.pendientes.value = 1;
+
+    await montarBanner(tester);
+
+    expect(find.text('Sin conexión · 1 cambio pendiente'), findsOneWidget);
+  });
+
+  testWidgets('con conexión y sin pendientes solo queda el botón',
+      (tester) async {
+    SyncService.online.value = true;
+    SyncService.pendientes.value = 0;
+
+    await montarBanner(tester);
+
+    expect(find.text('Sin conexión'), findsNothing);
+    expect(find.textContaining('cambios pendientes'), findsNothing);
+    expect(find.byIcon(Icons.cloud_upload_outlined), findsOneWidget);
+  });
+
+  testWidgets('mientras sincroniza muestra el indicador', (tester) async {
+    SyncService.online.value = true;
+    SyncService.pendientes.value = 3;
+    SyncService.sincronizando.value = true;
+
+    await montarBanner(tester);
+
+    expect(find.text('3 cambios pendientes'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Sincronizar'), findsNothing);
   });
 }
