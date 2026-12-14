@@ -728,55 +728,59 @@ class _HomeState extends State<Home> {
                                       )
                                       .icono;
                               icono ??= Icons.abc;
-                              return Container(
-                                margin: const EdgeInsets.symmetric(
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
                                     vertical: 5.0, horizontal: 10.0),
-                                decoration: BoxDecoration(
-                                  color:
-                                      const Color.fromARGB(155, 255, 255, 255),
-                                  border: Border.all(
-                                      color: const Color(0xFF044454)),
-                                  borderRadius: BorderRadius.circular(10.0),
-                                ),
-                                child: ListTile(
-                                  title: Text(
-                                    '${filteredTransacciones[index].nombreCategoria}',
-                                    style: const TextStyle(color: Colors.black),
+                                child: Material(
+                                  color: const Color.fromARGB(
+                                      155, 255, 255, 255),
+                                  shape: RoundedRectangleBorder(
+                                    side: const BorderSide(
+                                        color: Color(0xFF044454)),
+                                    borderRadius: BorderRadius.circular(10.0),
                                   ),
-                                  leading: Hero(
-                                    tag: index,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(4.0),
-                                      child: Icon(icono, color: Colors.black),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: ListTile(
+                                    title: Text(
+                                      '${filteredTransacciones[index].nombreCategoria}',
+                                      style:
+                                          const TextStyle(color: Colors.black),
                                     ),
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        Opciones.habilitarPuntuacion
-                                            ? formatoUtils.formatNumber(
-                                                filteredTransacciones[index]
-                                                    .montoTransaccion)
-                                            : '\$ ${filteredTransacciones[index].montoTransaccion}',
-                                        style: const TextStyle(
-                                          color: Colors.black,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16.0,
-                                        ),
+                                    leading: Hero(
+                                      tag: index,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4.0),
+                                        child: Icon(icono, color: Colors.black),
                                       ),
-                                    ],
+                                    ),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          Opciones.habilitarPuntuacion
+                                              ? formatoUtils.formatNumber(
+                                                  filteredTransacciones[index]
+                                                      .montoTransaccion)
+                                              : '\$ ${filteredTransacciones[index].montoTransaccion}',
+                                          style: const TextStyle(
+                                            color: Colors.black,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 16.0,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    onTap: () {
+                                      final transaccionProvider =
+                                          Provider.of<TransaccionProvider>(
+                                              context,
+                                              listen: false);
+                                      transaccionProvider.setCurrentTransaccion(
+                                          filteredTransacciones[index]);
+                                      context.go('/transaccionEdit',
+                                          extra: filteredTransacciones[index]);
+                                    },
                                   ),
-                                  onTap: () {
-                                    final transaccionProvider =
-                                        Provider.of<TransaccionProvider>(
-                                            context,
-                                            listen: false);
-                                    transaccionProvider.setCurrentTransaccion(
-                                        filteredTransacciones[index]);
-                                    context.go('/transaccionEdit',
-                                        extra: filteredTransacciones[index]);
-                                  },
                                 ),
                               );
                             },
