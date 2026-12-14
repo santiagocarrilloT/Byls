@@ -1,3 +1,5 @@
+import 'package:byls_app/models/categorias.dart'
+    show iconosGastos, iconosIngresos;
 import 'package:byls_app/models/categorias_usuario.dart';
 import 'package:byls_app/services/offline/sync_service.dart';
 import 'package:byls_app/services/sesion.dart';
@@ -112,20 +114,23 @@ class _HomeState extends State<Home> {
   Future<void> fetchCuentas() async {
     final authService = Provider.of<AuthController>(context, listen: false);
     final userId = authService.currentUser?.id;
-    final cuentasUsuario = await CuentaModel.getCuentas(userId!);
-    setState(() async {
+    if (userId == null) return;
+    final cuentasUsuario = await CuentaModel.getCuentas(userId);
+    if (!mounted) return;
+    setState(() {
       cuentas = cuentasUsuario;
       if (cuentas.isNotEmpty) {
-        //Opciones para seleccionar la cuenta por defecto
-        if (Opciones.selectedCuentaId == '' ||
-            Opciones.selectedCuentaId == null) {
-          selectedCuentaId = cuentas[0].idCuenta;
-        } else {
-          selectedCuentaId = Opciones.selectedCuentaId;
-        }
+        final savedId = Opciones.selectedCuentaId;
+        final existeSaved = savedId != null &&
+            savedId.isNotEmpty &&
+            cuentas.any((c) => c.idCuenta == savedId);
+        selectedCuentaId = existeSaved ? savedId : cuentas[0].idCuenta;
 
-        //selectedCuentaId = cuentas[0].idCuenta;
-        tipoMoneda = cuentas[0].tipoMoneda!;
+        final cuentaActual = cuentas.firstWhere(
+          (c) => c.idCuenta == selectedCuentaId,
+          orElse: () => cuentas[0],
+        );
+        tipoMoneda = cuentaActual.tipoMoneda ?? 'USD';
         cargarTransacciones();
         cargarSaldoCuenta(selectedCuentaId!);
       }
@@ -133,10 +138,14 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> cargarSaldoCuenta(String cuentaId) async {
-    final cuentaSeleccionada =
-        cuentas.firstWhere((cuenta) => cuenta.idCuenta == cuentaId);
+    if (cuentas.isEmpty) return;
+    final cuentaSeleccionada = cuentas.firstWhere(
+      (cuenta) => cuenta.idCuenta == cuentaId,
+      orElse: () => cuentas.first,
+    );
     setState(() {
       saldoCuenta = cuentaSeleccionada.saldo;
+      tipoMoneda = cuentaSeleccionada.tipoMoneda ?? tipoMoneda;
       _selections = [false, false, false, false, true];
     });
   }
@@ -169,40 +178,54 @@ class _HomeState extends State<Home> {
   Future<void> fecthNombre() async {
     final authService = Provider.of<AuthController>(context, listen: false);
     final userId = authService.currentUser?.id;
+    if (userId == null) return;
     final categoriasUsuario =
-        await CategoriasusuarioModel.getCategoriasIcono(userId!);
+        await CategoriasusuarioModel.getCategoriasIcono(userId);
+    if (!mounted) return;
     setState(() {
       categoriasUsuarios = categoriasUsuario;
     });
   }
 
-  // Función para conocer los colores de las categorías
+  // Función para conocer los colores e íconos de las categorías
   Categoria getIcon(String nombreCategoria) {
-    // Obtener el nombre del icono original de la categoría
-    var iconoOriginal = categoriasUsuarios[nombreCategoria];
+    final iconoOriginal = categoriasUsuarios[nombreCategoria];
+    final todasLasCategorias = [...categoriasGasto, ...categoriasIngreso];
 
-    // Si la categoría del usuario contiene el icono original, entonces se devuelve la categoría con el icono original
-    if (categoriasUsuarios.containsKey(iconoOriginal)) {
-      return Categoria(
-        nombre: nombreCategoria,
-        icono: categoriasIngreso
-            .firstWhere(
-              (element) => element.nombre == iconoOriginal,
-            )
-            .icono,
-        color: Colors.black,
-      );
-    } else {
-      switch (selectedType == 'Ingreso') {
-        case true:
-          return categoriasIngreso.firstWhere(
-            (element) => element.nombre == iconoOriginal,
+    if (iconoOriginal != null) {
+      for (final cat in todasLasCategorias) {
+        if (cat.nombre == iconoOriginal) {
+          return Categoria(
+            nombre: nombreCategoria,
+            icono: cat.icono,
+            color: cat.color,
           );
-        case false:
-          return categoriasGasto
-              .firstWhere((element) => element.nombre == iconoOriginal);
+        }
+      }
+
+      final todosLosIconos = {...iconosGastos, ...iconosIngresos};
+      for (final entry in todosLosIconos.entries) {
+        if (entry.value == iconoOriginal) {
+          return Categoria(
+            nombre: nombreCategoria,
+            icono: entry.key,
+            color: Colors.blueGrey,
+          );
+        }
       }
     }
+
+    for (final cat in todasLasCategorias) {
+      if (cat.nombre == nombreCategoria) {
+        return cat;
+      }
+    }
+
+    return Categoria(
+      nombre: nombreCategoria.isEmpty ? 'Sin categoría' : nombreCategoria,
+      icono: Icons.category,
+      color: Colors.grey,
+    );
   }
 
 //Vista para elegir fecha en mes
@@ -306,8 +329,7 @@ class _HomeState extends State<Home> {
     // El banner tiene alto variable según el estado offline: al cambiar hay
     // que reconstruir la Scaffold para que la AppBar le haga espacio.
     return ListenableBuilder(
-      listenable:
-          Listenable.merge([
+      listenable: Listenable.merge([
         SyncService.online,
         SyncService.pendientes,
         SyncService.rechazadas,
@@ -800,7 +822,7 @@ class _HomeState extends State<Home> {
                           style: TextStyle(color: Colors.white)),
                       leading: const Row(
                         mainAxisSize: MainAxisSize.min,
-                        children: const [
+                        children: [
                           Icon(Icons.add_card, color: Colors.white),
                           SizedBox(width: 2),
                         ],
