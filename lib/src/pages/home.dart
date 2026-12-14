@@ -307,7 +307,11 @@ class _HomeState extends State<Home> {
     // que reconstruir la Scaffold para que la AppBar le haga espacio.
     return ListenableBuilder(
       listenable:
-          Listenable.merge([SyncService.online, SyncService.pendientes]),
+          Listenable.merge([
+        SyncService.online,
+        SyncService.pendientes,
+        SyncService.rechazadas,
+      ]),
       builder: (context, _) => _contenido(context),
     );
   }

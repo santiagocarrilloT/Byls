@@ -46,3 +46,10 @@ app.*.map.json
 # Generated platform files
 /macos/Flutter/ephemeral/
 /windows/flutter/ephemeral/
+
+# Artefactos locales
+.fvm/
+.env
+node_modules/
+coverage/
+**/.cxx/

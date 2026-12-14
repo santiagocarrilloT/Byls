@@ -1,2 +1,0 @@
-/home/santiago/Documentos/Byls/android/app/.cxx/debug/d6c564v2/armeabi-v7a/CMakeFiles/edit_cache.dir
-/home/santiago/Documentos/Byls/android/app/.cxx/debug/d6c564v2/armeabi-v7a/CMakeFiles/rebuild_cache.dir

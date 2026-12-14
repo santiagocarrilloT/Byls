@@ -9,6 +9,7 @@ void main() {
     SyncService.online.value = true;
     SyncService.pendientes.value = 0;
     SyncService.sincronizando.value = false;
+    SyncService.rechazadas.value = 0;
   });
 
   Future<void> montarBanner(WidgetTester tester) {
@@ -61,5 +62,19 @@ void main() {
     expect(find.text('3 cambios pendientes'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.text('Sincronizar'), findsNothing);
+  });
+
+  testWidgets('avisa cuando el servidor rechazó cambios', (tester) async {
+    SyncService.online.value = true;
+    SyncService.pendientes.value = 0;
+    SyncService.rechazadas.value = 2;
+
+    await montarBanner(tester);
+
+    expect(find.text('2 cambios fueron rechazados por el servidor'),
+        findsOneWidget);
+    await tester.tap(find.text('Entendido'));
+    await tester.pump();
+    expect(SyncService.rechazadas.value, 0);
   });
 }

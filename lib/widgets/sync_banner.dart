@@ -23,10 +23,13 @@ class SyncBanner extends StatelessWidget implements PreferredSizeWidget {
         return ValueListenableBuilder<int>(
           valueListenable: SyncService.pendientes,
           builder: (context, pendientes, __) {
-            return ValueListenableBuilder<bool>(
+            return ValueListenableBuilder<int>(
+              valueListenable: SyncService.rechazadas,
+              builder: (context, _, ____) => ValueListenableBuilder<bool>(
               valueListenable: SyncService.sincronizando,
               builder: (context, trabajando, ___) {
-                final texto = _texto(conectado, pendientes);
+                final rechazadas = SyncService.rechazadas.value;
+                final texto = _texto(conectado, pendientes, rechazadas);
                 return Material(
                   color: conectado
                       ? const Color(0xFF0B5D3B)
@@ -66,6 +69,19 @@ class SyncBanner extends StatelessWidget implements PreferredSizeWidget {
                               ),
                             ),
                           )
+                        else if (rechazadas > 0)
+                          TextButton(
+                            onPressed: SyncService.descartarAvisoRechazadas,
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              minimumSize: const Size(0, altura),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('Entendido',
+                                style: TextStyle(fontSize: 13)),
+                          )
                         else
                           TextButton(
                             onPressed:
@@ -86,6 +102,7 @@ class SyncBanner extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 );
               },
+              ),
             );
           },
         );
@@ -93,7 +110,12 @@ class SyncBanner extends StatelessWidget implements PreferredSizeWidget {
     );
   }
 
-  String _texto(bool conectado, int pendientes) {
+  String _texto(bool conectado, int pendientes, int rechazadas) {
+    if (rechazadas > 0 && pendientes == 0 && conectado) {
+      return rechazadas == 1
+          ? '1 cambio fue rechazado por el servidor'
+          : '$rechazadas cambios fueron rechazados por el servidor';
+    }
     final cambios = pendientes == 1
         ? '1 cambio pendiente'
         : '$pendientes cambios pendientes';
