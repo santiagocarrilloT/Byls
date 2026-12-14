@@ -298,8 +298,6 @@ class Botones extends StatelessWidget {
               } */
 
               // Crear cuenta
-              print(passwordController.text);
-              print(emailController.text);
               try {
                 await authController.signUpCt(
                     emailController.text, passwordController.text);
@@ -321,8 +319,8 @@ class Botones extends StatelessWidget {
                 }
 
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Error al crear la cuenta: $capturaError'),
+                  const SnackBar(
+                    content: Text('No se pudo crear la cuenta. Inténtalo de nuevo.'),
                     backgroundColor: Colors.red,
                   ),
                 );
