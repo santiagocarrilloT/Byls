@@ -11,12 +11,22 @@ const { connect, close, getDb } = require('../src/db');
 const app = require('../src/app');
 
 let base, server, TOKEN, TOKEN_OTRO;
-async function api(metodo, ruta, cuerpo, token = TOKEN) {
-  const headers = { 'content-type': 'application/json' };
+async function api(metodo, ruta, cuerpo, token = TOKEN, extras = {}) {
+  const headers = { ...extras, 'content-type': 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
   const r = await fetch(base + ruta, { method: metodo, headers, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
   const json = await r.json();
   return { status: r.status, json };
+}
+
+// Fixtures internas: la API pública ya no acepta carga manual de tasas.
+async function sembrarTasa(origen, destino, tasa) {
+  const fecha = new Date();
+  fecha.setUTCHours(0, 0, 0, 0);
+  const filtro = { moneda_origen: origen, moneda_destino: destino, fecha };
+  await getDb().collection('tasas_cambio').updateOne(filtro, {
+    $set: { ...filtro, tasa: require('mongodb').Decimal128.fromString(String(tasa)), fuente: 'fixture-test' },
+  }, { upsert: true });
 }
 
 test.before(async () => {
@@ -63,6 +73,39 @@ test('autenticación con usuarios en MongoDB', async () => {
   assert.equal((await api('POST', '/auth/verificar-codigo', { email: 'ana@correo.com', codigo: '123456' }, null)).status, 400, 'el código es de un solo uso');
 
   TOKEN_OTRO = (await api('POST', '/auth/registro', { email: 'otro@correo.com', password: 'secreta2' }, null)).json.token;
+});
+
+test('BYLS-C01: la carga global está prohibida y los rechazos no alteran MongoDB', async () => {
+  const tasas = getDb().collection('tasas_cambio');
+  // Par independiente de las fixtures USD/COP de los otros flujos financieros.
+  await sembrarTasa('CAD', 'COP', 4000);
+  const antes = await tasas.find({}).sort({ _id: 1 }).toArray();
+  const cuerpo = { moneda_origen: 'CAD', moneda_destino: 'COP', tasa: 1, fecha: '2099-01-01', fuente: 'manual', role: 'admin' };
+  const intentos = [
+    { token: null, status: 401 },
+    { token: 'token-invalido', status: 401 },
+    { token: TOKEN, status: 403 },
+    { token: TOKEN_OTRO, status: 403 },
+  ];
+  for (const { token, status } of intentos) {
+    const r = await api('POST', '/tasas-cambio', cuerpo, token, { 'x-role': 'admin', 'x-user-id': 'admin' });
+    assert.equal(r.status, status);
+    assert.deepEqual(await tasas.find({}).sort({ _id: 1 }).toArray(), antes);
+  }
+  // La autorización precede a cualquier validación del cuerpo o escritura.
+  assert.equal((await api('POST', '/tasas-cambio', {}, TOKEN)).status, 403);
+  assert.deepEqual(await tasas.find({}).sort({ _id: 1 }).toArray(), antes);
+  assert.equal((await api('GET', '/tasas-cambio', null, null)).status, 401);
+  const consulta = await api('GET', '/tasas-cambio?moneda_origen=CAD&moneda_destino=COP');
+  assert.equal(consulta.status, 200);
+  assert.equal(consulta.json.tasa, 4000);
+  assert.equal((await api('GET', '/tasas-cambio')).status, 200);
+  const { tasaCambio, montoBase } = require('../src/movimientos');
+  assert.equal(await tasaCambio('CAD', 'COP'), 4000);
+  assert.equal(await tasaCambio('COP', 'CAD'), 1 / 4000);
+  const convertido = await montoBase('byls-c01-test', 2, 'CAD');
+  assert.equal(Number(convertido.monto_base.toString()), 8000);
+  assert.deepEqual(await tasas.find({}).sort({ _id: 1 }).toArray(), antes);
 });
 
 test('flujo completo: cuentas, movimientos, transferencias, reportes y presupuestos', async () => {
@@ -383,12 +426,15 @@ test('reportes por cuenta, filtro cuenta_id e idempotencia de cuentas/categoría
 test('tasas de cambio: consulta externa (Frankfurter), upsert y respaldo con la última tasa', async () => {
   const http = require('node:http');
   const peticiones = [];
-  // Stub de Frankfurter v2: solo cotiza USD->COP; el resto responde 404.
+  let respuestaInvalida;
+  // Stub local: cotiza USD->COP y permite ensayar respuestas inválidas para NZD->CHF.
   const stub = http.createServer((req, res) => {
     peticiones.push(req.url);
     res.setHeader('content-type', 'application/json');
     if (req.url === '/v2/rate/USD/COP') {
       res.end(JSON.stringify({ date: '2026-01-01', base: 'USD', quote: 'COP', rate: 4000 }));
+    } else if (req.url === '/v2/rate/NZD/CHF') {
+      res.end(JSON.stringify(respuestaInvalida));
     } else {
       res.statusCode = 404;
       res.end(JSON.stringify({ message: 'not found' }));
@@ -409,6 +455,11 @@ test('tasas de cambio: consulta externa (Frankfurter), upsert y respaldo con la 
     const r2 = await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP&actualizar=true');
     assert.equal(r2.status, 200);
     assert.equal(await getDb().collection('tasas_cambio').countDocuments(filtro), 1);
+    const manipulada = await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP&actualizar=true&tasa=1&fuente=manual&fecha=2099-01-01');
+    assert.equal(manipulada.status, 200);
+    assert.equal(manipulada.json.tasa, 4000, 'la tasa solo procede del proveedor');
+    assert.equal(manipulada.json.fuente, 'frankfurter');
+    assert.notEqual(manipulada.json.fecha.slice(0, 10), '2099-01-01');
 
     // sin actualizar: lee la tasa guardada
     assert.equal((await api('GET', '/tasas-cambio?moneda_origen=USD&moneda_destino=COP')).json.tasa, 4000);
@@ -423,7 +474,29 @@ test('tasas de cambio: consulta externa (Frankfurter), upsert y respaldo con la 
     assert.equal((await api('GET', '/tasas-cambio?moneda_origen=EUR&moneda_destino=JPY&actualizar=true')).status, 502);
 
     // con una tasa previa, si la API falla se devuelve la última guardada
-    await api('POST', '/tasas-cambio', { moneda_origen: 'EUR', moneda_destino: 'JPY', tasa: 160 });
+    await sembrarTasa('EUR', 'JPY', 160);
+    const datosAntes = await getDb().collection('tasas_cambio').find({}).sort({ _id: 1 }).toArray();
+    for (const query of [
+      '?moneda_origen=USD', '?moneda_destino=COP', '?moneda_origen=&moneda_destino=COP',
+      '?moneda_origen=US&moneda_destino=COP', '?moneda_origen=USD&moneda_destino=123',
+      '?moneda_origen=USD&moneda_origen=EUR&moneda_destino=COP', '?actualizar=si',
+    ]) {
+      assert.equal((await api('GET', `/tasas-cambio${query}`)).status, 400, query);
+    }
+    const valida = { date: '2026-01-01', base: 'NZD', quote: 'CHF', rate: 0.5 };
+    for (const respuesta of [
+      null, {}, { ...valida, rate: 0 }, { ...valida, rate: -1 },
+      { ...valida, rate: 'Infinity' }, { ...valida, rate: 'NaN' },
+      { ...valida, rate: '0.5' }, { ...valida, rate: true },
+      { ...valida, rate: 0.0000001 }, { ...valida, rate: null },
+      { ...valida, base: 'USD' }, { ...valida, quote: 'EUR' },
+      { ...valida, date: 'invalida' }, { ...valida, date: '2026-02-30' },
+      { ...valida, date: null },
+    ]) {
+      respuestaInvalida = respuesta;
+      assert.equal((await api('GET', '/tasas-cambio?moneda_origen=NZD&moneda_destino=CHF&actualizar=true')).status, 502);
+      assert.deepEqual(await getDb().collection('tasas_cambio').find({}).sort({ _id: 1 }).toArray(), datosAntes);
+    }
     process.env.FRANKFURTER_API_URL = 'http://127.0.0.1:1/v2';
     const stale = await api('GET', '/tasas-cambio?moneda_origen=EUR&moneda_destino=JPY&actualizar=true');
     assert.equal(stale.status, 200);
@@ -484,7 +557,7 @@ test('presupuestos: consulta, evaluación, notificación única y evolución', a
 test('convertir-divisa: monto_base estable, tasa_aplicada reescalada y transferencias actualizadas', async () => {
   const token = (await api('POST', '/auth/registro', { email: 'divisa@correo.com', password: 'secreta5' }, null)).json.token;
   // tasa USD->COP para que la cuenta en USD guarde una tasa_aplicada no nula
-  await api('POST', '/tasas-cambio', { moneda_origen: 'USD', moneda_destino: 'COP', tasa: 4000 });
+  await sembrarTasa('USD', 'COP', 4000);
   const a = (await api('POST', '/cuentas', { nombre_cuenta: 'COP', saldo: 1000000, moneda: 'COP' }, token)).json;
   const b = (await api('POST', '/cuentas', { nombre_cuenta: 'COP 2', saldo: 0, moneda: 'COP' }, token)).json;
   const usd = (await api('POST', '/cuentas', { nombre_cuenta: 'USD', saldo: 100, moneda: 'USD' }, token)).json;

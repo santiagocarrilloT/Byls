@@ -83,7 +83,7 @@ agregaron las fases nuevas. Es idempotente: si vuelven a correrlo actualiza los 
 | `transferencias` | modificada | Cabecera de la transferencia (enlaza las 2 transacciones) | `uid,fecha` · `(uid, id_local)` único parcial |
 | `categorias` | modificada | 23 categorías del sistema (`uid: null`) + las propias | `uid,tipo_categoria` · `(uid, id_local)` único parcial |
 | `presupuestos` | nueva | Límite por categoría y periodo; `gastado` y `estado` se recalculan | `uid,periodo_inicio,periodo_fin` |
-| `tasas_cambio` | nueva | Última tasa por par y día (Frankfurter o carga manual) | `(moneda_origen, moneda_destino, fecha)` único |
+| `tasas_cambio` | nueva | Última tasa por par y día, obtenida de Frankfurter | `(moneda_origen, moneda_destino, fecha)` único |
 | `notificaciones` | nueva | Avisos `al_limite` / `excedido` de los presupuestos | `uid,leida,creada_en` |
 | `preferencias_usuario` | nueva | Moneda principal, umbral de gasto hormiga, % de alerta | `uid` único |
 | `transacciones_automaticas` | nueva | Pagos programados que ejecuta el scheduler | `uid,activa,proxima_fecha` |
@@ -129,7 +129,7 @@ docker compose down -v               # detener y borrar la caché
 |---|---|---|---|
 | Reportes | 60 s | `byls:rep:<uid>:v<n>:<ruta+query>` | escrituras en transacciones, transferencias, cuentas, categorías, presupuestos, pagos automáticos y preferencias |
 | Categorías | 5 min | `byls:cat:<uid>:v<n>:<tipo>:<solo_usuario>` | crear/editar/borrar categorías |
-| Tasas de cambio | 1 h | `byls:tasas:v<n>:<filtros>` | `POST /api/tasas-cambio` y `GET ...&actualizar=true` |
+| Tasas de cambio | 1 h | `byls:tasas:v<n>:<filtros>` | `GET ...&actualizar=true`, solo con datos validados de Frankfurter |
 
 La invalidación es por versiones: al escribir se hace `INCR byls:ver:<uid>` (o
 `byls:ver:tasas` para las tasas, que son públicas) y las lecturas nuevas usan esa
@@ -139,6 +139,15 @@ versión. Las claves viejas caducan solas por su TTL; no se usa `KEYS`/`SCAN`.
 externa ([Frankfurter](https://frankfurter.dev), gratis y sin clave), hace upsert de la tasa
 del día en `tasas_cambio` y la devuelve. Si la API falla y hay una tasa previa, responde esa;
 si no hay ninguna, `502`. Para el mismo par (`USD→USD`) devuelve `1` sin consultar.
+
+La carga manual mediante `POST /api/tasas-cambio` está deshabilitada: responde `401`
+sin sesión válida y `403` con sesión. No hay roles administrativos implementados;
+un JWT, roles en el cuerpo o encabezados del cliente no conceden permiso para escribir
+tasas globales. Flutter usa únicamente el `GET` y puede seguir solicitando la
+actualización desde Frankfurter, sin elegir la tasa, la fuente ni la fecha almacenada.
+Los filtros requieren ambas monedas o ninguna. Las respuestas del proveedor deben
+traer el par solicitado, una fecha calendario válida y una tasa numérica, finita,
+positiva y representable con la precisión actual; de lo contrario no se guardan.
 
 El contenedor de `docker-compose.yml` corre con AOF y `maxmemory 256mb`/`allkeys-lru` (las
 claves de versiones viejas no crecen sin límite) y solo escucha en `127.0.0.1`. El cliente
@@ -163,7 +172,7 @@ La única ruta pública fuera de `/api` es `GET /salud`.
 | `/reportes` | `GET /resumen` · `/saldo-diario` · `/categorias` · `/por-cuenta` · `/gastos-hormiga` · `/evolucion-presupuestal` |
 | `/notificaciones` | `GET ?leida=false` · `PATCH /:id/leida` · `POST /leer-todas` · `DELETE /:id` |
 | `/preferencias` | `GET` · `PUT` |
-| `/tasas-cambio` | `GET ?moneda_origen&moneda_destino&actualizar=true` · `POST` |
+| `/tasas-cambio` | `GET ?moneda_origen&moneda_destino&actualizar=true` · `POST` deshabilitado (`403` con sesión) |
 | `/auth` | `registro` · `login` · `yo` · `recuperar` · `verificar-codigo` · `cambiar-password` (ver más abajo) |
 
 Filtros de fecha (los comparten transacciones, transferencias y casi todos los reportes):
