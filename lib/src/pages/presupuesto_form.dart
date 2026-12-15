@@ -2,8 +2,8 @@ import 'package:byls_app/controllers/presupuesto_controller.dart';
 import 'package:byls_app/models/categorias_usuario.dart';
 import 'package:byls_app/models/presupuesto_model.dart';
 import 'package:byls_app/services/api_service.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
@@ -60,17 +60,15 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     final p = widget.presupuesto;
     if (p != null) {
       _nombreCtrl.text = p.nombre;
-      _ingresoCtrl.text = p.ingresoPeriodo.toStringAsFixed(
-          p.ingresoPeriodo == p.ingresoPeriodo.roundToDouble() ? 0 : 2);
+      _ingresoCtrl.text = ImporteFormulario.paraEditar(p.ingresoPeriodo);
       _tipoPeriodo = p.tipoPeriodo;
-      _moneda = p.moneda.isEmpty ? 'COP' : p.moneda;
+      _moneda = p.moneda;
       _inicio = p.periodoInicio;
       _fin = p.periodoFin;
       for (final c in p.categorias) {
         _filas.add(_CategoriaFila(
           categoriaId: c.categoriaId,
-          limiteInicial: c.limite
-              .toStringAsFixed(c.limite == c.limite.roundToDouble() ? 0 : 2),
+          limiteInicial: ImporteFormulario.paraEditar(c.limite),
         ));
       }
     } else {
@@ -130,8 +128,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     }
   }
 
-  double? _parseMonto(String texto) =>
-      double.tryParse(texto.trim().replaceAll('.', '').replaceAll(',', '.'));
+  double? _parseMonto(String texto) => ImporteFormulario.interpretar(texto);
 
   Future<void> _elegirFecha(bool esInicio) async {
     final actual = esInicio ? _inicio : _fin;
@@ -214,7 +211,8 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     setState(() => _guardando = true);
     try {
       if (_editando) {
-        await _controller.actualizar(widget.presupuesto!.id, presupuesto);
+        await _controller.actualizar(widget.presupuesto!.id, presupuesto,
+            original: widget.presupuesto);
       } else {
         await _controller.crear(presupuesto);
       }
@@ -353,13 +351,11 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                           controller: _ingresoCtrl,
                           keyboardType: const TextInputType.numberWithOptions(
                               decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                                RegExp(r'[0-9.,]'))
-                          ],
                           style: const TextStyle(color: Colors.white),
                           decoration: _decoracion('Ingreso del periodo',
-                              Icons.attach_money_outlined),
+                                  Icons.attach_money_outlined)
+                              .copyWith(helperText: ImporteFormulario.ayuda,
+                                  helperMaxLines: 3),
                           validator: (_) {
                             final v = _parseMonto(_ingresoCtrl.text);
                             return (v == null || v <= 0) ? 'Mayor que 0' : null;
@@ -474,11 +470,10 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
               controller: fila.limiteCtrl,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
-              ],
               style: const TextStyle(color: Colors.white),
-              decoration: _decoracion('Límite', Icons.flag_outlined),
+              decoration: _decoracion('Límite', Icons.flag_outlined)
+                  .copyWith(helperText: ImporteFormulario.ayuda,
+                      helperMaxLines: 3),
             ),
           ),
           IconButton(

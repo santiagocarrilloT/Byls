@@ -25,9 +25,27 @@ class PresupuestoController {
   }
 
   Future<PresupuestoModel> actualizar(
-      String id, PresupuestoModel presupuesto) async {
-    final datos =
-        await ApiService.put('/presupuestos/$id', presupuesto.toMap());
+      String id, PresupuestoModel presupuesto,
+      {PresupuestoModel? original}) async {
+    final cuerpo = presupuesto.toMap();
+    if (original != null) {
+      if (presupuesto.ingresoPeriodo == original.ingresoPeriodo) {
+        cuerpo.remove('ingreso_periodo');
+      }
+      if (presupuesto.moneda == original.moneda) cuerpo.remove('moneda');
+      var mismasCategorias =
+          presupuesto.categorias.length == original.categorias.length;
+      for (var i = 0;
+          mismasCategorias && i < presupuesto.categorias.length;
+          i++) {
+        final actual = presupuesto.categorias[i];
+        final previa = original.categorias[i];
+        mismasCategorias = actual.categoriaId == previa.categoriaId &&
+            actual.limite == previa.limite;
+      }
+      if (mismasCategorias) cuerpo.remove('categorias');
+    }
+    final datos = await ApiService.put('/presupuestos/$id', cuerpo);
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 

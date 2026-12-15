@@ -10,8 +10,27 @@ class PreferenciaController {
     return PreferenciaModel.fromMap(datos as Map<String, dynamic>);
   }
 
-  Future<PreferenciaModel> guardar(PreferenciaModel preferencias) async {
-    final datos = await ApiService.put('/preferencias', preferencias.toMap());
+  Future<PreferenciaModel> guardar(PreferenciaModel preferencias,
+      {PreferenciaModel? original}) async {
+    // Evita que guardar sin cambios vuelva a procesar el umbral en el backend.
+    if (original != null &&
+        preferencias.monedaPrincipal == original.monedaPrincipal &&
+        preferencias.umbralGastoHormiga == original.umbralGastoHormiga &&
+        preferencias.frecuenciaHormigaMinima == original.frecuenciaHormigaMinima &&
+        preferencias.porcentajeAlertaPresupuesto ==
+            original.porcentajeAlertaPresupuesto) {
+      return original;
+    }
+    final cuerpo = preferencias.toMap();
+    if (original != null) {
+      if (preferencias.umbralGastoHormiga == original.umbralGastoHormiga) {
+        cuerpo.remove('umbral_gasto_hormiga');
+      }
+      if (preferencias.monedaPrincipal == original.monedaPrincipal) {
+        cuerpo.remove('moneda_principal');
+      }
+    }
+    final datos = await ApiService.put('/preferencias', cuerpo);
     return PreferenciaModel.fromMap(datos as Map<String, dynamic>);
   }
 }

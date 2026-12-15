@@ -19,17 +19,18 @@ class CuentaController {
     });
   }
 
+  /// null omite el campo financiero: conserva el valor actual del servidor.
   Future<void> updateCuenta(
-    double saldo,
+    double? saldo,
     String nombre,
     String iconoCategoria,
-    String tipoMoneda,
+    String? tipoMoneda,
     String idCuenta,
   ) async {
     await ApiService.put('/cuentas/$idCuenta', {
-      'saldo': saldo,
+      if (saldo != null) 'saldo': saldo,
       'nombre_cuenta': nombre,
-      'moneda': tipoMoneda,
+      if (tipoMoneda != null) 'moneda': tipoMoneda,
       'icono_cuenta': iconoCategoria,
     });
   }

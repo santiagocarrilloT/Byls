@@ -1,2 +1,0 @@
-/home/santiago/Documentos/Byls/android/app/.cxx/debug/d6c564v2/x86_64/CMakeFiles/edit_cache.dir
-/home/santiago/Documentos/Byls/android/app/.cxx/debug/d6c564v2/x86_64/CMakeFiles/rebuild_cache.dir

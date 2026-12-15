@@ -29,6 +29,10 @@ class SyncService {
   /// Escrituras esperando a llegar al backend.
   static final ValueNotifier<int> pendientes = ValueNotifier<int>(0);
 
+  /// Escrituras que el backend rechazó (4xx) y se descartaron de la cola.
+  /// La UI las muestra hasta que el usuario cierre el aviso.
+  static final ValueNotifier<int> rechazadas = ValueNotifier<int>(0);
+
   /// Hay una ronda de sincronización en curso.
   static final ValueNotifier<bool> sincronizando = ValueNotifier<bool>(false);
 
@@ -94,7 +98,11 @@ class SyncService {
     ApiService.encolador = null;
     online.value = true;
     pendientes.value = 0;
+    rechazadas.value = 0;
   }
+
+  /// Cierra el aviso de cambios rechazados.
+  static void descartarAvisoRechazadas() => rechazadas.value = 0;
 
   /// Limpia todo lo local de [uid] y olvida su cola (cierre de sesión).
   static Future<void> cerrarSesionLocal(String uid) async {
@@ -105,7 +113,8 @@ class SyncService {
   }
 
   /// `true` cuando el banner debe ocupar espacio en la barra superior.
-  static bool get hayAviso => !online.value || pendientes.value > 0;
+  static bool get hayAviso =>
+      !online.value || pendientes.value > 0 || rechazadas.value > 0;
 
   /// Reenvía la cola en orden. Los errores de red, 401 y 5xx conservan el
   /// resto de la cola; los 4xx de validación descartan solo esa operación.
@@ -162,6 +171,7 @@ class SyncService {
           debugPrint(
               'Cola offline: se descarta ${operacion.metodo} ${operacion.ruta} (${e.status} ${e.mensaje})');
           await ColaSincronizacion.eliminar(usuario.id, operacion.id);
+          rechazadas.value++;
           pendientes.value =
               (await ColaSincronizacion.cargar(usuario.id)).length;
         } catch (e) {

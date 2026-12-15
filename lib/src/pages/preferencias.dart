@@ -1,5 +1,6 @@
 import 'package:byls_app/controllers/preferencia_controller.dart';
 import 'package:byls_app/models/preferencia_model.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -33,6 +34,7 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
   bool _cargando = true;
   bool _guardando = false;
   String? _error;
+  PreferenciaModel? _original;
 
   @override
   void initState() {
@@ -58,11 +60,9 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
       final prefs = await _controller.obtener();
       if (!mounted) return;
       setState(() {
+        _original = prefs;
         _moneda = prefs.monedaPrincipal;
-        _umbralCtrl.text = prefs.umbralGastoHormiga.toStringAsFixed(
-            prefs.umbralGastoHormiga == prefs.umbralGastoHormiga.roundToDouble()
-                ? 0
-                : 2);
+        _umbralCtrl.text = ImporteFormulario.paraEditar(prefs.umbralGastoHormiga);
         _frecuenciaCtrl.text = '${prefs.frecuenciaHormigaMinima}';
         _alertaCtrl.text = '${prefs.porcentajeAlertaPresupuesto}';
       });
@@ -74,8 +74,7 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
     }
   }
 
-  double? _parseMonto(String texto) =>
-      double.tryParse(texto.trim().replaceAll('.', '').replaceAll(',', '.'));
+  double? _parseMonto(String texto) => ImporteFormulario.interpretar(texto);
 
   Future<void> _guardar() async {
     if (!_formKey.currentState!.validate()) return;
@@ -86,12 +85,15 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
 
     setState(() => _guardando = true);
     try {
-      await _controller.guardar(PreferenciaModel(
-        monedaPrincipal: _moneda,
-        umbralGastoHormiga: umbral,
-        frecuenciaHormigaMinima: frecuencia,
-        porcentajeAlertaPresupuesto: alerta,
-      ));
+      await _controller.guardar(
+        PreferenciaModel(
+          monedaPrincipal: _moneda,
+          umbralGastoHormiga: umbral,
+          frecuenciaHormigaMinima: frecuencia,
+          porcentajeAlertaPresupuesto: alerta,
+        ),
+        original: _original,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Preferencias guardadas'),
@@ -205,10 +207,11 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
                         controller: _umbralCtrl,
                         keyboardType: const TextInputType.numberWithOptions(
                             decimal: true),
-                        inputFormatters: [_soloNumerosFormato],
                         style: const TextStyle(color: Colors.white),
                         decoration: _decoracion('Umbral de gasto hormiga',
-                            Icons.pest_control_outlined),
+                                Icons.pest_control_outlined)
+                            .copyWith(helperText: ImporteFormulario.ayuda,
+                                helperMaxLines: 3),
                         validator: (_) {
                           final v = _parseMonto(_umbralCtrl.text);
                           if (v == null || v <= 0)
@@ -284,7 +287,3 @@ class _PreferenciasPageState extends State<PreferenciasPage> {
     );
   }
 }
-
-/// Permite dígitos, separador de miles y coma decimal mientras se escribe.
-final _soloNumerosFormato =
-    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'));

@@ -1,6 +1,7 @@
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/icon_model.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -33,7 +34,7 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
     //cuenta = Provider.of<CuentaModel>(context, listen: false);
     if (cuenta != null) {
       selectedCategory = cuenta!.icono;
-      _cantidadController.text = cuenta!.saldo.toString();
+      _cantidadController.text = ImporteFormulario.paraEditar(cuenta!.saldo);
       _nombreController.text = cuenta!.nombreCuenta;
     }
   }
@@ -105,12 +106,11 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                 TextField(
                   style: const TextStyle(color: Colors.white),
                   controller: _cantidadController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: <TextInputFormatter>[
-                    FilteringTextInputFormatter.digitsOnly,
-                  ],
+                  keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true, signed: true),
                   decoration: const InputDecoration(
                     labelText: 'Cantidad',
+                    helperText: ImporteFormulario.ayuda,
                     labelStyle: TextStyle(color: Colors.white),
                     border: OutlineInputBorder(),
                     prefixIcon: Icon(Icons.attach_money, color: Color(0xFF00BFA5)),
@@ -178,15 +178,14 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                     child: ElevatedButton(
                       onPressed: () async {
                         // Validaciones antes de llamar al backend
-                        final saldo = double.tryParse(_cantidadController.text
-                            .trim()
-                            .replaceAll('.', '')
-                            .replaceAll(',', '.'));
+                        final saldo = ImporteFormulario.interpretar(
+                            _cantidadController.text,
+                            permiteNegativos: true);
                         String? problema;
                         if (_nombreController.text.trim().isEmpty) {
                           problema = 'Escribe un nombre para la cuenta';
                         } else if (saldo == null) {
-                          problema = 'Escribe el saldo solo con números (ej. 100000)';
+                          problema = ImporteFormulario.ayuda;
                         } else if (selectedCategory == null) {
                           problema = 'Selecciona un ícono para la cuenta';
                         }
@@ -212,10 +211,12 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                             ));
                           } else {
                             await cuentaController.updateCuenta(
-                              saldo!,
+                              // Sin ajuste de saldo si su valor financiero no cambió.
+                              saldo == cuenta!.saldo ? null : saldo,
                               _nombreController.text,
                               selectedCategory!,
-                              'COP',
+                              // Este formulario no edita moneda: conservar la del servidor.
+                              null,
                               cuenta!.idCuenta.toString(),
                             );
                             ScaffoldMessenger.of(context)
