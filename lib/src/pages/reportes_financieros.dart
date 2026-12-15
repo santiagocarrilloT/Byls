@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -91,7 +92,7 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
     }
   }
 
-  String _fmtNum(double v) => _formato.format(v);
+  String _fmtNum(Object v) => v is String ? v : _formato.format(v);
 
   Color _colorDe(String? hex, int i) {
     if (hex != null) {
@@ -257,7 +258,7 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
                           style: const TextStyle(color: Colors.white)),
                     ),
                     Text(
-                      '${_fmtNum(_topCategorias[i].total)} · ${_topCategorias[i].cantidad} movs.',
+                      '${_fmtNum(_topCategorias[i].totalExacto)} · ${_topCategorias[i].cantidad} movs.',
                       style: const TextStyle(color: Colors.white70),
                     ),
                   ],
@@ -342,7 +343,7 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '${_fmtNum(h.totalAcumulado)} ${h.moneda}',
+                        '${_fmtNum(h.totalAcumuladoExacto)} ${h.moneda}',
                         style: const TextStyle(
                             color: Colors.white,
                             fontSize: 22,
@@ -353,7 +354,7 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Total acumulado · umbral ${_fmtNum(h.umbral)} · mínimo ${h.frecuenciaMinima} veces',
+                  'Total acumulado · umbral ${_fmtNum(h.umbralExacto)} · mínimo ${h.frecuenciaMinima} veces',
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
@@ -371,11 +372,11 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
                       title: Text(d.concepto,
                           style: const TextStyle(color: Colors.white)),
                       subtitle: Text(
-                        '${d.veces} veces · promedio ${_fmtNum(d.promedio)} · último ${DateFormat('dd/MM/yyyy').format(d.ultimo)}',
+                        '${d.veces} veces · promedio ${_fmtNum(d.promedioExacto)} · último ${DateFormat('dd/MM/yyyy').format(d.ultimo)}',
                         style: const TextStyle(
                             color: Colors.white70, fontSize: 12),
                       ),
-                      trailing: Text('${_fmtNum(d.total)} ${h.moneda}',
+                      trailing: Text('${_fmtNum(d.totalExacto)} ${h.moneda}',
                           style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold)),
@@ -445,7 +446,7 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${_fmtNum(e.gastado)} de ${_fmtNum(e.limiteTotal)} (${(cumplimiento * 100).toStringAsFixed(0)}%)'
+            '${_fmtNum(e.gastadoExacto)} de ${_fmtNum(e.limiteTotalExacto)} (${(cumplimiento * 100).toStringAsFixed(0)}%)'
             '${e.categoriasExcedidas > 0 ? ' · ${e.categoriasExcedidas} excedida(s)' : ''}',
             style: const TextStyle(color: Colors.white70, fontSize: 12),
           ),
@@ -459,46 +460,49 @@ class _ReportesFinancierosPageState extends State<ReportesFinancierosPage> {
 class CategoriaTop {
   final String nombre;
   final String? colorCategoria;
-  final double total;
+  final String totalExacto;
+  double get total => Dinero.visual(totalExacto);
   final int cantidad;
 
-  const CategoriaTop({
+  CategoriaTop({
     required this.nombre,
     this.colorCategoria,
-    required this.total,
+    required Object total,
     required this.cantidad,
-  });
+  }) : totalExacto = Dinero.lectura(total);
 
   factory CategoriaTop.fromMap(Map<String, dynamic> map) => CategoriaTop(
         nombre: map['nombre_categoria']?.toString() ?? 'Sin categoría',
         colorCategoria: map['color_categoria']?.toString(),
-        total: ApiService.aDouble(map['total']),
+        total: map['total'],
         cantidad: (map['cantidad'] as num?)?.toInt() ?? 0,
       );
 }
 
 /// Respuesta de GET /reportes/gastos-hormiga (RF-23).
 class GastoHormigaData {
-  final double umbral;
+  final String umbralExacto;
+  double get umbral => Dinero.visual(umbralExacto);
   final int frecuenciaMinima;
   final String moneda;
-  final double totalAcumulado;
+  final String totalAcumuladoExacto;
+  double get totalAcumulado => Dinero.visual(totalAcumuladoExacto);
   final List<GastoHormigaDetalle> detalle;
 
-  const GastoHormigaData({
-    required this.umbral,
+  GastoHormigaData({
+    required Object umbral,
     required this.frecuenciaMinima,
     required this.moneda,
-    required this.totalAcumulado,
+    required Object totalAcumulado,
     required this.detalle,
-  });
+  }) : umbralExacto = Dinero.lectura(umbral), totalAcumuladoExacto = Dinero.lectura(totalAcumulado);
 
   factory GastoHormigaData.fromMap(Map<String, dynamic> map) =>
       GastoHormigaData(
-        umbral: ApiService.aDouble(map['umbral']),
+        umbral: map['umbral'],
         frecuenciaMinima: (map['frecuencia_minima'] as num?)?.toInt() ?? 0,
         moneda: map['moneda']?.toString() ?? '',
-        totalAcumulado: ApiService.aDouble(map['total_acumulado']),
+        totalAcumulado: map['total_acumulado'],
         detalle: ((map['detalle'] as List<dynamic>?) ?? const [])
             .map((d) => GastoHormigaDetalle.fromMap(d as Map<String, dynamic>))
             .toList(),
@@ -507,25 +511,27 @@ class GastoHormigaData {
 
 class GastoHormigaDetalle {
   final String concepto;
-  final double total;
+  final String totalExacto;
+  double get total => Dinero.visual(totalExacto);
   final int veces;
-  final double promedio;
+  final String promedioExacto;
+  double get promedio => Dinero.visual(promedioExacto);
   final DateTime ultimo;
 
-  const GastoHormigaDetalle({
+  GastoHormigaDetalle({
     required this.concepto,
-    required this.total,
+    required Object total,
     required this.veces,
-    required this.promedio,
+    required Object promedio,
     required this.ultimo,
-  });
+  }) : totalExacto = Dinero.lectura(total), promedioExacto = Dinero.lectura(promedio);
 
   factory GastoHormigaDetalle.fromMap(Map<String, dynamic> map) =>
       GastoHormigaDetalle(
         concepto: map['concepto']?.toString() ?? 'Gasto',
-        total: ApiService.aDouble(map['total']),
+        total: map['total'],
         veces: (map['veces'] as num?)?.toInt() ?? 0,
-        promedio: ApiService.aDouble(map['promedio']),
+        promedio: map['promedio'],
         ultimo: map['ultimo'] == null
             ? DateTime.now()
             : DateTime.parse(map['ultimo'].toString()).toLocal(),
@@ -537,20 +543,22 @@ class EvolucionPresupuesto {
   final String nombre;
   final DateTime periodoInicio;
   final DateTime periodoFin;
-  final double gastado;
-  final double limiteTotal;
+  final String gastadoExacto;
+  double get gastado => Dinero.visual(gastadoExacto);
+  final String limiteTotalExacto;
+  double get limiteTotal => Dinero.visual(limiteTotalExacto);
   final String tendencia;
   final int categoriasExcedidas;
 
-  const EvolucionPresupuesto({
+  EvolucionPresupuesto({
     required this.nombre,
     required this.periodoInicio,
     required this.periodoFin,
-    required this.gastado,
-    required this.limiteTotal,
+    required Object gastado,
+    required Object limiteTotal,
     required this.tendencia,
     required this.categoriasExcedidas,
-  });
+  }) : gastadoExacto = Dinero.lectura(gastado), limiteTotalExacto = Dinero.lectura(limiteTotal);
 
   factory EvolucionPresupuesto.fromMap(Map<String, dynamic> map) {
     DateTime fecha(String clave) => map[clave] == null
@@ -560,8 +568,8 @@ class EvolucionPresupuesto {
       nombre: map['nombre']?.toString() ?? 'Presupuesto',
       periodoInicio: fecha('periodo_inicio'),
       periodoFin: fecha('periodo_fin'),
-      gastado: ApiService.aDouble(map['gastado']),
-      limiteTotal: ApiService.aDouble(map['limite_total']),
+      gastado: map['gastado'],
+      limiteTotal: map['limite_total'],
       tendencia: map['tendencia']?.toString() ?? 'igual',
       categoriasExcedidas: (map['categorias_excedidas'] as num?)?.toInt() ?? 0,
     );

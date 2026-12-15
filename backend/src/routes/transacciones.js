@@ -1,6 +1,7 @@
+const M = require('../money');
 const express = require('express');
 const { getDb } = require('../db');
-const { HttpError, dec, num, oid, oidONull, fecha, tipoMovimiento, serializar, filtroFecha, ah } = require('../utils');
+const { HttpError, dec, num, positivo, tasa: tasaDecimal, oid, oidONull, fecha, tipoMovimiento, serializar, filtroFecha, ah } = require('../utils');
 const { enTransaccion, cuentaDelUsuario, resolverCategoria, montoBase, signo, moverSaldo } = require('../movimientos');
 const { evaluarPorFecha } = require('./presupuestos');
 const { invalidar } = require('../cache');
@@ -24,7 +25,9 @@ r.get('/', ah(async (req, res) => {
   if (q.categoria_id) filtro['categoria.id'] = oid(q.categoria_id, 'categoria_id');
   if (q.tipo) filtro.tipo = String(q.tipo).toLowerCase();
   else if (q.incluir_transferencias !== 'true') filtro.tipo = { $in: ['ingreso', 'gasto'] };
-  const lista = await col().find(filtro).sort({ fecha: -1 }).limit(Math.min(Number(q.limite) || 1000, 5000)).toArray();
+  const cursor = col().find(filtro).sort({ fecha: -1 });
+  if (q.limite !== undefined) cursor.limit(Math.min(Math.max(Number(q.limite) || 1, 1), 5000));
+  const lista = await cursor.toArray();
   res.json(serializar(lista));
 }));
 
@@ -40,8 +43,7 @@ r.get('/:id', ah(async (req, res) => {
 r.post('/', ah(async (req, res) => {
   const b = req.body;
   const tipo = tipoMovimiento(b.tipo);
-  const monto = Number(b.monto);
-  if (!(monto > 0)) throw new HttpError(400, 'monto debe ser mayor que 0');
+  const monto = positivo(b.monto);
 
   const resultado = await enTransaccion(async (session) => {
     // Idempotencia para la sincronización offline (RF-30)
@@ -70,7 +72,7 @@ r.post('/', ah(async (req, res) => {
       actualizada_en: ahora,
     };
     const { insertedId } = await col().insertOne(doc, { session });
-    await moverSaldo(cuenta._id, signo(tipo) * monto, session);
+    await moverSaldo(cuenta._id, M.multiplicar(String(signo(tipo)), monto), session);
     return { doc: { _id: insertedId, ...doc }, repetida: false };
   });
   if (!resultado.repetida && tipo === 'gasto') reevaluar(req.uid, resultado.doc.fecha);
@@ -88,20 +90,20 @@ r.put('/:id', ah(async (req, res) => {
     if (anterior.tipo === 'transferencia') throw new HttpError(409, 'Esta transacción es parte de una transferencia: edítala o bórrala desde /api/transferencias');
 
     const tipo = b.tipo !== undefined ? tipoMovimiento(b.tipo) : anterior.tipo;
-    const monto = b.monto !== undefined ? Number(b.monto) : num(anterior.monto);
-    if (!(monto > 0)) throw new HttpError(400, 'monto debe ser mayor que 0');
+    const monto = b.monto !== undefined ? positivo(b.monto) : num(anterior.monto);
     const cuenta = b.cuenta_id !== undefined ? await cuentaDelUsuario(req.uid, b.cuenta_id, session) : await cuentaDelUsuario(req.uid, anterior.cuenta_id.toHexString(), session);
 
-    // 1) deshacer el movimiento anterior  2) aplicar el nuevo
-    await moverSaldo(anterior.cuenta_id, -signo(anterior.tipo) * num(anterior.monto), session);
-    await moverSaldo(cuenta._id, signo(tipo) * monto, session);
-
+    const cambioFinanciero = tipo !== anterior.tipo || !cuenta._id.equals(anterior.cuenta_id) || M.comparar(monto, num(anterior.monto)) !== 0;
+    if (cambioFinanciero) {
+      await moverSaldo(anterior.cuenta_id, M.multiplicar(String(-signo(anterior.tipo)), num(anterior.monto)), session);
+      await moverSaldo(cuenta._id, M.multiplicar(String(signo(tipo)), monto), session);
+    }
     const set = {
       cuenta_id: cuenta._id,
       tipo,
       monto: dec(monto),
       moneda: cuenta.moneda,
-      ...(await montoBase(req.uid, monto, cuenta.moneda, session)),
+      ...(cambioFinanciero ? await montoBase(req.uid, monto, cuenta.moneda, session) : { monto_base: anterior.monto_base, moneda_base: anterior.moneda_base, tasa_aplicada: anterior.tasa_aplicada }),
       fecha: b.fecha !== undefined ? fecha(b.fecha) : anterior.fecha,
       descripcion: b.descripcion !== undefined ? String(b.descripcion) : anterior.descripcion,
       categoria:
@@ -126,7 +128,7 @@ r.delete('/:id', ah(async (req, res) => {
     const t = await col().findOne({ _id: oid(req.params.id), uid: req.uid }, { session });
     if (!t) throw new HttpError(404, 'Transacción no encontrada');
     if (t.tipo === 'transferencia') throw new HttpError(409, 'Esta transacción es parte de una transferencia: bórrala desde /api/transferencias');
-    await moverSaldo(t.cuenta_id, -signo(t.tipo) * num(t.monto), session);
+    await moverSaldo(t.cuenta_id, M.multiplicar(String(-signo(t.tipo)), num(t.monto)), session);
     await col().deleteOne({ _id: t._id }, { session });
     return t;
   });
@@ -141,7 +143,7 @@ r.delete('/', ah(async (req, res) => {
   const borradas = await enTransaccion(async (session) => {
     const cuenta = await cuentaDelUsuario(req.uid, req.query.cuenta_id, session);
     const lista = await col().find({ uid: req.uid, cuenta_id: cuenta._id, tipo: { $in: ['ingreso', 'gasto'] } }, { session }).toArray();
-    const delta = lista.reduce((acc, t) => acc - signo(t.tipo) * num(t.monto), 0);
+    const delta = lista.reduce((acc, t) => M.restar(acc, M.multiplicar(String(signo(t.tipo)), num(t.monto))), '0');
     await moverSaldo(cuenta._id, delta, session);
     const { deletedCount } = await col().deleteMany({ _id: { $in: lista.map((t) => t._id) } }, { session });
     return deletedCount;

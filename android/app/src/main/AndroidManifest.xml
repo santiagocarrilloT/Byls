@@ -3,7 +3,7 @@
     <!-- Necesario para llamar a la API de Byls (backend MongoDB) -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:label="byls_app"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

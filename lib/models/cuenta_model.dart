@@ -1,10 +1,12 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 
 class CuentaModel {
   final String idCuenta; // ObjectId de MongoDB en texto
   final String uid;
   final String nombreCuenta;
-  final double saldo;
+  final String saldoExacto;
+  double get saldo => Dinero.visual(saldoExacto);
   final String? tipoMoneda;
   final String? icono;
   final String? tipoCuenta;
@@ -13,11 +15,11 @@ class CuentaModel {
     required this.idCuenta,
     required this.uid,
     required this.nombreCuenta,
-    required this.saldo,
+    required Object saldo,
     this.tipoMoneda,
     this.icono,
     this.tipoCuenta,
-  });
+  }) : saldoExacto = Dinero.lectura(saldo);
 
   // Método para obtener el saldo de una cuenta específica
   static Future<double> getSaldoCuenta(String idCuenta) async {
@@ -31,7 +33,7 @@ class CuentaModel {
       idCuenta: map['_id'],
       uid: map['uid'] ?? '',
       nombreCuenta: map['nombre_cuenta'] ?? '',
-      saldo: ApiService.aDouble(map['saldo']),
+      saldo: map['saldo'],
       tipoMoneda: map['moneda'],
       icono: map['icono_cuenta'],
       tipoCuenta: map['tipo_cuenta'],
@@ -43,7 +45,7 @@ class CuentaModel {
       '_id': idCuenta,
       'uid': uid,
       'nombre_cuenta': nombreCuenta,
-      'saldo': saldo,
+      'saldo': saldoExacto,
       'moneda': tipoMoneda,
       'icono_cuenta': icono,
       'tipo_cuenta': tipoCuenta,

@@ -1,78 +1,119 @@
 # Byls
 
-App de finanzas personales (Flutter) con backend Node.js + MongoDB y caché Redis opcional.
+Aplicación de finanzas personales con Flutter/Dart, Express/Node.js y MongoDB
+Decimal128. Incluye cuentas, ingresos y gastos, transferencias, presupuestos,
+reportes, pagos programados y cola offline por usuario. Redis es opcional.
 
-- `lib/`: app Flutter (cuentas, transacciones, transferencias, presupuestos, notificaciones, reportes, pagos automáticos).
-- `backend/`: API REST. Ver [backend/README.md](backend/README.md) (variables de entorno, Redis, scheduler, endpoints).
+## Entorno reproducible
 
-## Requisitos
+- Flutter **3.47.7**, Dart **3.13.5**; usar el mismo SDK en todo el equipo.
+- Node.js **26** (validado con 26.13.0), npm 11; MongoDB **8.0 con replica set**.
+- Docker local para la integración desechable. Android SDK/JDK para APK;
+  herramientas web de Flutter para navegador.
 
-- El lockfile exige Dart ≥ 3.13 y Flutter ≥ 3.38, además de versiones fijadas por
-  `flutter_test`. El SDK elegido debe resolver `flutter pub get --enforce-lockfile`.
-  Flutter 3.47.7 fija `test_api 0.7.12`, mientras este lockfile contiene `0.7.14`:
-  esa combinación está pendiente de acuerdo del equipo. No regenerar el lockfile
-  ni sustituir el SDK automáticamente.
-- Node.js ≥ 20: `ioredis` exige esa versión aunque el manifiesto backend todavía
-  declare ≥18. MongoDB debe permitir transacciones mediante replica set. Redis es
-  opcional (`cd backend && docker compose up -d`).
+El lockfile se alineó con el SDK disponible: `test_api 0.7.14 → 0.7.12` y retirada
+exclusiva de su dependencia `listen`. No hubo actualización masiva de paquetes.
+FVM no es obligatorio; no versionar enlaces absolutos de otros equipos.
 
-## Ejecutar
+## Instalar y ejecutar
 
 ```bash
-# 1. Backend
-cd backend
-test -f .env || cp .env.example .env # completa MONGODB_URI, JWT_SECRET, etc.
-npm ci
-# init-db cambia esquemas e índices: revisar el destino antes de ejecutarlo.
-# npm run init-db
-npm start
-
-# 2. App
-cd ..
+npm --prefix backend ci --no-audit --no-fund
 flutter pub get --enforce-lockfile
-flutter run                                              # emulador Android: usa 10.0.2.2:3000
-flutter run --dart-define=API_URL=http://192.168.1.50:3000/api   # celular físico / servidor
 ```
 
-## Modo offline (RF-29/30)
+Configura un `backend/.env` local siguiendo `.env.example`, sin subir secretos.
+Consulta [backend/README.md](backend/README.md) para las variables y el esquema.
+El backend se inicia **desde backend** para cargar ese archivo:
 
-Sin red, las lecturas salen de la caché local y las escrituras de transacciones, transferencias,
-cuentas y categorías se guardan en una cola (`lib/services/offline/`) y se reenvían al volver la
-conexión. Presupuestos, notificaciones y preferencias son solo lectura offline.
-Para verlo: apaga el backend (o el modo avión), crea un movimiento y observa el banner
-"Sin conexión · N cambios pendientes"; al volver la red se sincroniza solo o con el botón
-"Sincronizar". Si el servidor rechaza un cambio, el banner lo indica.
+```bash
+cd backend
+# Solo para una base NUEVA, exclusiva y cuyo destino hayas revisado:
+# npm run init-db
+npm start
+```
 
-## Pruebas
+El arranque comprueba índices de idempotencia y validadores decimales sin modificar
+la base. Una instancia sin el esquema requerido no arranca silenciosamente.
+No ejecutar `init-db` contra datos existentes sin revisión y autorización.
+
+```bash
+# Desarrollo: emulador Android -> http://10.0.2.2:3000/api
+flutter run
+# Navegador con backend local:
+flutter run -d chrome --dart-define=API_URL=http://localhost:3000/api
+```
+
+HTTP se admite solo en debug con destino local/privado. En release se exige
+`API_URL` HTTPS explícita. El backend en `NODE_ENV=production` también exige HTTPS;
+un proxy local autorizado puede usar `TRUST_PROXY=loopback`.
+
+## Contrato y límites de entrega
+
+- Backend y frontend deben desplegarse juntos: los importes JSON son **cadenas
+  decimales**, también en modelos, formularios y cola. Hasta seis decimales efectivos,
+  magnitud absoluta menor que 10^18. Las tasas tienen escala independiente.
+  Solo se admiten números JSON legados si su token es un entero seguro sin exponente.
+- El núcleo decimal hace cálculos autoritativos exactos y HALF_EVEN al convertir.
+  Los `double` quedan para gráficos, proporciones y compatibilidad visual.
+  [Contrato monetario](docs/contrato-monetario.md).
+- Registro/login y cambio de contraseña usan bcrypt y JWT versionados. Cambiar
+  contraseña invalida todas las sesiones; JWT antiguos sin versión requieren login.
+- **La sesión es solo en memoria**: al reiniciar hay que ingresar nuevamente.
+  Se eliminan JWT antiguos de SharedPreferences. No se simula almacenamiento seguro
+  persistente mientras no pueda integrarse y validarse el plugin de plataforma.
+- La cola se conserva al cerrar sesión, por usuario, también ante 4xx o corrupción.
+  La confirmación y los identificadores dependientes se guardan juntos. Un rechazo
+  detiene la sincronización y requiere revisión; no se descarta automáticamente.
+  Reautenticar con el mismo usuario permite recuperar su cola.
+- La caché y la cola financiera siguen en almacenamiento local **sin cifrado integral**;
+  el aislamiento lógico por usuario no sustituye cifrado del dispositivo.
+- Sin conexión, las transferencias requieren cuentas conocidas de la **misma moneda**.
+  Transferencias entre monedas distintas requieren red y cotizaciones verificables.
+- Recuperación de contraseña, escritura manual de tasas, conversión masiva de cuentas
+  y cambio de moneda contable están explícitamente deshabilitados.
+- El gráfico histórico patrimonial no ofrece snapshots antiguos no verificables.
+  El resumen y reportes de movimientos continúan disponibles; una mezcla histórica
+  de monedas base se rechaza explícitamente, sin inventar conversiones.
+- No se reparan históricos ni se migran datos reales automáticamente. Las colas
+  antiguas con números inseguros se conservan, pero requieren revisión antes de reenviar.
+
+## Validar de forma segura
 
 ```bash
 flutter pub get --enforce-lockfile
 flutter analyze --no-pub
 flutter test --no-pub
-
-# Pruebas Node aisladas, sin DB ni servicios (desde la raíz):
-node --test backend/test/money.test.js backend/test/recovery-disabled.test.js backend/test/mongo-isolation.test.js backend/test/executor-cleanup.test.js
-
-# Integración: solo desde una terminal con acceso autorizado a Docker local.
-# Entorno limpio desde el lanzamiento, también sin BASH_ENV ni NODE_OPTIONS:
-node_para_pruebas=$(command -v node) # conserva el ejecutable seleccionado por nvm
+# Verificación Dart pura, sin sockets ni plugins:
+dart tool/verificar_dinero.dart
+# Node aislado, sin MongoDB ni red:
+node --test backend/test/money.test.js backend/test/recovery-disabled.test.js backend/test/mongo-isolation.test.js backend/test/executor-cleanup.test.js backend/test/delivery.test.js
+# Todas las suites, incluida integración, SOLO con MongoDB desechable:
+node_para_pruebas=$(command -v node)
 env -i PATH=/usr/local/bin:/usr/bin:/bin /bin/bash --noprofile --norc ./byls-integration-v2.sh "$node_para_pruebas"
 ```
 
-**No ejecutar `npm test` contra una instancia existente.** La suite ejecuta
-`dropDatabase()`: que el nombre contenga `test` no acredita aislamiento.
-El ejecutor crea un MongoDB 8.0 nuevo con replica set, tmpfs y puerto aleatorio
-solo en loopback. Comprueba su proceso desde Docker y Node, exige una base vacía,
-limita los procesos Node a loopback e incluye todas las suites `*.test.js`.
-El subproceso de inicialización hereda las mismas guardas. La limpieza solo detiene
-el ID creado; si pierde acceso al daemon informa que no pudo comprobarla.
-Las evidencias se guardan en el directorio temporal anunciado por el ejecutor.
+**No ejecutar `npm test` contra una conexión existente.** La integración ejecuta
+`dropDatabase()`. El ejecutor crea MongoDB 8.0 nuevo, replica set, tmpfs y puerto
+aleatorio en loopback; verifica identidad del proceso, base vacía y URI, restringe
+las conexiones y limpia exclusivamente su contenedor. La suite rechaza iniciarse
+sin esas guardas. No basta con incluir `test` en el nombre de la base.
 
-El contrato y núcleo monetario se describen en [docs/contrato-monetario.md](docs/contrato-monetario.md).
-Todavía no están integrados en los endpoints financieros. Los avisos de rechazos
-offline no resuelven la conservación de operaciones pendientes (H13/H14).
+En este sandbox la instalación npm se verificó con `--offline --ignore-scripts`.
+El único lifecycle instalado omitido es el aviso de compatibilidad de `protobufjs`,
+transitivo de Firebase opcional; no compila binarios ni afecta el proveedor Mongo.
 
-## Seguridad
+## Compilar
 
-Nunca subas `backend/.env` a git. Si una credencial se expuso, rótala (contraseña de Atlas,
-`JWT_SECRET` y contraseña de Redis).
+```bash
+# Demostración local; no equivale a distribución comercial firmada:
+flutter build apk --debug
+flutter build web --debug --dart-define=API_URL=http://localhost:3000/api
+# Release requiere un backend HTTPS real configurado por el equipo:
+# flutter build apk --release --dart-define=API_URL=<URL_HTTPS_DEL_EQUIPO>
+```
+
+APK debug esperado: `build/app/outputs/flutter-apk/app-debug.apk`; web: `build/web/`.
+No se declara una compilación de entrega hasta que exista el artefacto. Si faltan
+herramientas descargables o acceso Docker/sockets, ejecutar estas validaciones en
+la terminal normal. Esta estabilización no certifica preparación comercial.

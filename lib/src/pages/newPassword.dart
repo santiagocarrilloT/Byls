@@ -267,8 +267,10 @@ class Botones extends StatelessWidget {
               try {
                 //showValidateOTP(context);
                 await authController.updatePasswordCt(passwordController.text);
-                context.go('/app_entry');
+                if (!context.mounted) return;
+                context.go('/signIn');
               } catch (error) {
+                if (!context.mounted) return;
                 final String capturaError = error.toString();
 
                 if (capturaError.contains(

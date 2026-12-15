@@ -1,3 +1,4 @@
+const M = require('../money');
 const express = require('express');
 const { getDb } = require('../db');
 const { HttpError, dec, num, oid, moneda, serializar, ah } = require('../utils');
@@ -42,7 +43,7 @@ r.post('/', ah(async (req, res) => {
     if (existente) return res.status(200).json(serializar(existente));
   }
   const { moneda_principal } = await preferencias(req.uid);
-  const inicial = dec(b.saldo_inicial ?? b.saldo ?? 0);
+  const inicial = dec(b.saldo_inicial !== undefined ? b.saldo_inicial : b.saldo !== undefined ? b.saldo : '0');
   const ahora = new Date();
   const doc = {
     uid: req.uid,
@@ -66,20 +67,26 @@ r.post('/', ah(async (req, res) => {
 // saldo = saldo_inicial + movimientos siga cuadrando.
 r.put('/:id', ah(async (req, res) => {
   const b = req.body;
-  const actual = await cuentaDelUsuario(req.uid, req.params.id);
-  const set = { actualizada_en: new Date() };
-  if (b.nombre_cuenta !== undefined) set.nombre_cuenta = String(b.nombre_cuenta);
-  if (b.moneda !== undefined) set.moneda = moneda(b.moneda);
-  if (b.icono_cuenta !== undefined) set.icono_cuenta = String(b.icono_cuenta);
-  if (b.tipo_cuenta !== undefined) set.tipo_cuenta = tipoCuenta(b.tipo_cuenta);
-  if (b.saldo !== undefined) {
-    const diferencia = Number(b.saldo) - num(actual.saldo);
-    set.saldo = dec(b.saldo);
-    set.saldo_inicial = dec(num(actual.saldo_inicial) + diferencia);
-  }
-  await cuentas().updateOne({ _id: actual._id }, { $set: set });
+  const resultado = await enTransaccion(async (session) => {
+    const actual = await cuentaDelUsuario(req.uid, req.params.id, session);
+    const set = { actualizada_en: new Date() };
+    if (b.moneda !== undefined && moneda(b.moneda) !== actual.moneda) throw new HttpError(409, 'No se permite cambiar la unidad de una cuenta existente');
+    if (b.nombre_cuenta !== undefined) {
+      if (!String(b.nombre_cuenta).trim()) throw new HttpError(400, 'Nombre requerido');
+      set.nombre_cuenta = String(b.nombre_cuenta).trim();
+    }
+    if (b.icono_cuenta !== undefined) set.icono_cuenta = String(b.icono_cuenta);
+    if (b.tipo_cuenta !== undefined) set.tipo_cuenta = tipoCuenta(b.tipo_cuenta);
+    if (b.saldo !== undefined) {
+      const nuevo = num(dec(b.saldo));
+      set.saldo = dec(nuevo);
+      set.saldo_inicial = dec(M.sumar(num(actual.saldo_inicial), M.restar(nuevo, num(actual.saldo))));
+    }
+    await cuentas().updateOne({ _id: actual._id, uid: req.uid }, { $set: set }, { session });
+    return { ...actual, ...set };
+  });
   await invalidar('rep', req.uid);
-  res.json(serializar({ ...actual, ...set }));
+  res.json(serializar(resultado));
 }));
 
 // DELETE /api/cuentas/:id -> borra la cuenta, sus movimientos y sus transferencias
@@ -95,7 +102,7 @@ r.delete('/:id', ah(async (req, res) => {
 
     for (const t of transfers) {
       if (t.cuenta_origen_id.equals(cuenta._id) && !t.cuenta_destino_id.equals(cuenta._id)) {
-        await moverSaldo(t.cuenta_destino_id, -num(t.monto_destino), session);
+        await moverSaldo(t.cuenta_destino_id, M.negar(num(t.monto_destino)), session);
       } else if (t.cuenta_destino_id.equals(cuenta._id) && !t.cuenta_origen_id.equals(cuenta._id)) {
         await moverSaldo(t.cuenta_origen_id, num(t.monto_origen), session);
       }
@@ -116,65 +123,8 @@ r.delete('/:id', ah(async (req, res) => {
 // POST /api/cuentas/convertir-divisa  { moneda, tasa }
 // Reemplaza CambiosDivisaController: pasa todas las cuentas del usuario (y sus
 // movimientos) a otra moneda multiplicando por la tasa.
-r.post('/convertir-divisa', ah(async (req, res) => {
-  const nueva = moneda(req.body.moneda);
-  const tasa = Number(req.body.tasa);
-  if (!Number.isFinite(tasa) || tasa <= 0) throw new HttpError(400, 'tasa debe ser un número mayor que 0');
-  const db = getDb();
-  const t = dec(tasa);
-  const resultado = await enTransaccion(async (session) => {
-    const ids = (await cuentas().find({ uid: req.uid }, { projection: { _id: 1 }, session }).toArray()).map((c) => c._id);
-    const ahora = new Date();
-    const c = await cuentas().updateMany(
-      { _id: { $in: ids } },
-      [{ $set: { moneda: nueva, saldo: { $multiply: ['$saldo', t] }, saldo_inicial: { $multiply: ['$saldo_inicial', t] }, actualizada_en: ahora } }],
-      { session }
-    );
-    // monto_base NO se multiplica: sigue denominado en la moneda principal del
-    // usuario, así los reportes y presupuestos históricos no se reescriben.
-    // Para que monto_base = monto * tasa_aplicada siga cuadrando, la tasa se
-    // reescala: sin tasa previa queda 1/t; con tasa previa, tasa/t.
-    const m = await db.collection('transacciones').updateMany(
-      { uid: req.uid, cuenta_id: { $in: ids } },
-      [
-        {
-          $set: {
-            moneda: nueva,
-            monto: { $multiply: ['$monto', t] },
-            tasa_aplicada: { $cond: [{ $eq: ['$tasa_aplicada', null] }, dec(1 / tasa), { $divide: ['$tasa_aplicada', t] }] },
-            actualizada_en: ahora,
-          },
-        },
-      ],
-      { session }
-    );
-    // Transferencias: ambos lados se pasan a la nueva moneda. tasa_aplicada no
-    // cambia porque es el cociente destino/origen, invariante al escalar los dos.
-    const tr = await db.collection('transferencias').updateMany(
-      { uid: req.uid, $or: [{ cuenta_origen_id: { $in: ids } }, { cuenta_destino_id: { $in: ids } }] },
-      [
-        {
-          $set: {
-            moneda_origen: nueva,
-            moneda_destino: nueva,
-            monto_origen: { $multiply: ['$monto_origen', t] },
-            monto_destino: { $multiply: ['$monto_destino', t] },
-          },
-        },
-      ],
-      { session }
-    );
-    // Los pagos automáticos deben quedar en la nueva moneda; si no, el
-    // scheduler ejecutaría montos con la moneda vieja.
-    const p = await db.collection('transacciones_automaticas').updateMany(
-      { uid: req.uid, cuenta_id: { $in: ids } },
-      [{ $set: { moneda: nueva, monto: { $multiply: ['$monto', t] }, actualizado_en: ahora } }],
-      { session }
-    );
-    return { cuentas: c.modifiedCount, transacciones: m.modifiedCount, transferencias: tr.modifiedCount, pagos_automaticos: p.modifiedCount };
-  });
-  await invalidar('rep', req.uid);
-  res.json({ ok: true, ...resultado });
-}));
+r.post('/convertir-divisa', (_req, res) => {
+  res.status(409).json({ error: 'Conversión masiva deshabilitada: conserva las cuentas en su moneda original' });
+});
 
 module.exports = r;

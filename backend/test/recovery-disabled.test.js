@@ -19,6 +19,7 @@ function cargarRutas() {
   };
   const dependencias = {
     express: { Router: () => router },
+    '../auth_limiter': (_req, _res, next) => next(),
     bcryptjs: { hash: prohibido('bcrypt'), compare: prohibido('bcrypt') },
     '../db': { getDb: prohibido('db') },
     '../auth': { firmarToken: prohibido('tokens'), autenticar: prohibido('tokens') },

@@ -1,3 +1,5 @@
+import 'package:byls_app/utils/dinero.dart';
+import 'package:byls_app/utils/envio_formulario.dart';
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/icon_model.dart';
@@ -15,6 +17,7 @@ class NewAccountMoney extends StatefulWidget {
 }
 
 class _NewAccountMoneyState extends State<NewAccountMoney> {
+  final _envio = EnvioFormulario();
   //Instancia de la clase CuentaController
   CuentaController cuentaController = CuentaController();
   //var icono;
@@ -34,7 +37,7 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
     //cuenta = Provider.of<CuentaModel>(context, listen: false);
     if (cuenta != null) {
       selectedCategory = cuenta!.icono;
-      _cantidadController.text = ImporteFormulario.paraEditar(cuenta!.saldo);
+      _cantidadController.text = cuenta!.saldoExacto;
       _nombreController.text = cuenta!.nombreCuenta;
     }
   }
@@ -178,9 +181,11 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                     child: ElevatedButton(
                       onPressed: () async {
                         // Validaciones antes de llamar al backend
-                        final saldo = ImporteFormulario.interpretar(
-                            _cantidadController.text,
-                            permiteNegativos: true);
+                        String? saldo;
+                        try {
+                          final leido = Dinero.lectura(_cantidadController.text.trim());
+                          saldo = cuenta != null && leido == cuenta!.saldoExacto ? leido : ImporteFormulario.interpretarExacto(_cantidadController.text, permiteNegativos: true);
+                        } on FormatException { saldo = null; }
                         String? problema;
                         if (_nombreController.text.trim().isEmpty) {
                           problema = 'Escribe un nombre para la cuenta';
@@ -198,27 +203,28 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                         }
                         try {
                           if (cuenta == null) {
-                            await cuentaController.createCuenta(
+                            if (!await _envio.guardar(() async { await cuentaController.createCuenta(
                               saldo!,
                               _nombreController.text,
                               selectedCategory!,
-                              'COP',
-                            );
+                              'COP', idLocal: _envio.id); })) return;
+      if (!context.mounted) return;
                             ScaffoldMessenger.of(context)
                                 .showSnackBar(const SnackBar(
                               content: Text('Cuenta creada'),
                               backgroundColor: Colors.green,
                             ));
                           } else {
-                            await cuentaController.updateCuenta(
+                            if (!await _envio.guardar(() async { await cuentaController.updateCuenta(
                               // Sin ajuste de saldo si su valor financiero no cambió.
-                              saldo == cuenta!.saldo ? null : saldo,
+                              saldo == cuenta!.saldoExacto ? null : saldo,
                               _nombreController.text,
                               selectedCategory!,
                               // Este formulario no edita moneda: conservar la del servidor.
                               null,
                               cuenta!.idCuenta.toString(),
-                            );
+                            ); })) return;
+      if (!context.mounted) return;
                             ScaffoldMessenger.of(context)
                                 .showSnackBar(const SnackBar(
                               content: Text('Cuenta actualizada'),
@@ -226,8 +232,10 @@ class _NewAccountMoneyState extends State<NewAccountMoney> {
                             ));
                           }
 
+                          if (!context.mounted) return;
                           GoRouter.of(context).go('/app_entry');
                         } catch (e) {
+                          if (!context.mounted) return;
                           //Mens
                           // Muestra el motivo real (ej. backend apagado o sesión vencida)
                           final detalle = e.toString().contains('Failed to fetch') ||

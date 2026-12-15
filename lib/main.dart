@@ -13,7 +13,9 @@ Future<void> main() async {
   tzlocal.setLocalLocation(tzlocal.getLocation('America/Bogota'));
 
   //Inicialización notificaciones locales (Android)
-  await NotificationService.inicializacion();
+  try { await NotificationService.inicializacion(); } catch (_) {
+    debugPrint('Recordatorios locales no disponibles; las operaciones financieras siguen activas.');
+  }
 
 
   // Inicialización de la aplicación

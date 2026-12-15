@@ -7,7 +7,11 @@ const { HttpError } = require('./utils');
 //   firebase -> ID token de Firebase Authentication (opcional, por si luego se cambia)
 //   dev      -> confía en el header x-user-id (SOLO para pruebas locales)
 const proveedor = (process.env.AUTH_PROVIDER || 'mongo').toLowerCase();
-const DURACION = process.env.JWT_DURACION || '30d';
+const DURACION = process.env.JWT_DURACION || '12h';
+if (!['mongo', 'dev', 'firebase'].includes(proveedor)) throw new Error('AUTH_PROVIDER inválido');
+if (proveedor !== 'mongo' && !(process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_AUTH === 'true')) {
+  throw new Error('Los proveedores alternativos solo se permiten en desarrollo explícito');
+}
 
 function secreto() {
   const s = process.env.JWT_SECRET;
@@ -16,7 +20,10 @@ function secreto() {
 }
 
 function firmarToken(usuario) {
-  return jwt.sign({ email: usuario.email }, secreto(), { subject: usuario._id.toHexString(), expiresIn: DURACION });
+  return jwt.sign({ sv: usuario.session_version ?? 0 }, secreto(), {
+    subject: usuario._id.toHexString(), expiresIn: DURACION,
+    algorithm: 'HS256', issuer: 'byls', audience: 'byls-app',
+  });
 }
 
 let firebaseAuth;
@@ -59,9 +66,16 @@ async function autenticar(req, _res, next) {
     }
 
     try {
-      const datos = jwt.verify(token, secreto());
-      req.uid = datos.sub;
-      req.email = datos.email;
+      const datos = jwt.verify(token, secreto(), {
+        algorithms: ['HS256'], issuer: 'byls', audience: 'byls-app',
+      });
+      if (!Number.isSafeInteger(datos.sv)) throw new Error('Sesión antigua');
+      const { oid } = require('./utils');
+      const u = await require('./db').getDb().collection('usuarios').findOne({ _id: oid(datos.sub) });
+      if (!u || datos.sv !== (u.session_version ?? 0)) throw new Error('Sesión revocada');
+      req.uid = u._id.toHexString();
+      req.email = u.email;
+      req.sessionVersion = datos.sv;
     } catch (e) {
       if (e instanceof HttpError) throw e;
       throw new HttpError(401, 'Sesión inválida o vencida, vuelve a iniciar sesión');

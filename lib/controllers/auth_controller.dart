@@ -43,6 +43,7 @@ class AuthController {
   Future<void> updatePasswordCt(String newPassword) async {
     if (!Sesion.activa) throw Exception('No hay una sesión activa');
     await ApiService.post('/auth/cambiar-password', {'nueva': newPassword});
+    await signOutCt();
   }
 
   UsuarioSesion? get currentUser => Sesion.usuario;

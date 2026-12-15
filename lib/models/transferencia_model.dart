@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 
 class TransferenciaModel {
@@ -5,8 +6,10 @@ class TransferenciaModel {
   final String uid;
   final String idCuentaOrigen;
   final String idCuentaDestino;
-  final double cantidad; // monto_origen
-  final double cantidadDestino; // monto_destino (igual a cantidad si es la misma moneda)
+  final String cantidadExacto;
+  double get cantidad => Dinero.visual(cantidadExacto); // monto_origen
+  final String cantidadDestinoExacto;
+  double get cantidadDestino => Dinero.visual(cantidadDestinoExacto); // monto_destino (igual a cantidad si es la misma moneda)
   final String? descripcion;
   final DateTime fechaTransferencia;
 
@@ -15,11 +18,11 @@ class TransferenciaModel {
     required this.uid,
     required this.idCuentaOrigen,
     required this.idCuentaDestino,
-    required this.cantidad,
-    required this.cantidadDestino,
+    required Object cantidad,
+    required Object cantidadDestino,
     this.descripcion,
     required this.fechaTransferencia,
-  });
+  }) : cantidadExacto = Dinero.lectura(cantidad), cantidadDestinoExacto = Dinero.lectura(cantidadDestino);
 
   // Documento de la colección "transferencias" -> TransferenciaModel
   factory TransferenciaModel.fromMap(Map<String, dynamic> map) {
@@ -28,8 +31,8 @@ class TransferenciaModel {
       uid: map['uid'] ?? '',
       idCuentaOrigen: map['cuenta_origen_id'],
       idCuentaDestino: map['cuenta_destino_id'],
-      cantidad: ApiService.aDouble(map['monto_origen']),
-      cantidadDestino: ApiService.aDouble(map['monto_destino'] ?? map['monto_origen']),
+      cantidad: map['monto_origen'],
+      cantidadDestino: map['monto_destino'] ?? map['monto_origen'],
       descripcion: map['descripcion'],
       fechaTransferencia: DateTime.parse(map['fecha']).toLocal(),
     );
@@ -41,8 +44,8 @@ class TransferenciaModel {
       'uid': uid,
       'cuenta_origen_id': idCuentaOrigen,
       'cuenta_destino_id': idCuentaDestino,
-      'monto_origen': cantidad,
-      'monto_destino': cantidadDestino,
+      'monto_origen': cantidadExacto,
+      'monto_destino': cantidadDestinoExacto,
       'descripcion': descripcion,
       'fecha': fechaTransferencia.toUtc().toIso8601String(),
     };

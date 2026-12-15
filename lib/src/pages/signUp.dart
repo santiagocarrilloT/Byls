@@ -301,6 +301,7 @@ class Botones extends StatelessWidget {
               try {
                 await authController.signUpCt(
                     emailController.text, passwordController.text);
+                if (!context.mounted) return;
                 context.go('/app_entry');
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -309,6 +310,7 @@ class Botones extends StatelessWidget {
                   ),
                 );
               } catch (error) {
+                if (!context.mounted) return;
                 final String capturaError = error.toString();
 
                 if (capturaError.contains('missing email or phone')) {

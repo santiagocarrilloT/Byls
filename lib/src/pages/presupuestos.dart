@@ -45,7 +45,7 @@ class _PresupuestosPageState extends State<PresupuestosPage> {
     }
   }
 
-  String _fmt(double v) => _formato.format(v);
+  String _fmt(Object v) => v is String ? v : _formato.format(v);
 
   String _rango(PresupuestoModel p) {
     final f = DateFormat('dd/MM/yyyy');
@@ -204,8 +204,8 @@ class _PresupuestosPageState extends State<PresupuestosPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Disponible: ${_fmt(p.disponibleParaGastar)} ${p.moneda}'
-              ' · Gastado: ${_fmt(p.gastadoTotal)} de ${_fmt(p.limiteTotal)}',
+              'Disponible: ${_fmt(p.disponibleParaGastarExacto)} ${p.moneda}'
+              ' · Gastado: ${_fmt(p.gastadoTotalExacto)} de ${_fmt(p.limiteTotalExacto)}',
               style: const TextStyle(color: Colors.white70, fontSize: 12),
             ),
           ],

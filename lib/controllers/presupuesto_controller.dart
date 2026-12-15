@@ -19,8 +19,8 @@ class PresupuestoController {
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 
-  Future<PresupuestoModel> crear(PresupuestoModel presupuesto) async {
-    final datos = await ApiService.post('/presupuestos', presupuesto.toMap());
+  Future<PresupuestoModel> crear(PresupuestoModel presupuesto, {String? idLocal}) async {
+    final datos = await ApiService.post('/presupuestos', {...presupuesto.toMap(), if (idLocal != null) 'id_local': idLocal});
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 
@@ -29,7 +29,7 @@ class PresupuestoController {
       {PresupuestoModel? original}) async {
     final cuerpo = presupuesto.toMap();
     if (original != null) {
-      if (presupuesto.ingresoPeriodo == original.ingresoPeriodo) {
+      if (presupuesto.ingresoPeriodoExacto == original.ingresoPeriodoExacto) {
         cuerpo.remove('ingreso_periodo');
       }
       if (presupuesto.moneda == original.moneda) cuerpo.remove('moneda');
@@ -41,7 +41,7 @@ class PresupuestoController {
         final actual = presupuesto.categorias[i];
         final previa = original.categorias[i];
         mismasCategorias = actual.categoriaId == previa.categoriaId &&
-            actual.limite == previa.limite;
+            actual.limiteExacto == previa.limiteExacto;
       }
       if (mismasCategorias) cuerpo.remove('categorias');
     }

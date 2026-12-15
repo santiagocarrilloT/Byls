@@ -111,6 +111,8 @@ class SyncBanner extends StatelessWidget implements PreferredSizeWidget {
   }
 
   String _texto(bool conectado, int pendientes, int rechazadas) {
+    if (SyncService.colaIlegible.value) return 'Cola ilegible: los datos se conservan y requieren revisión';
+    if (rechazadas > 0 && pendientes > 0) return 'Hay cambios rechazados conservados para revisión';
     if (rechazadas > 0 && pendientes == 0 && conectado) {
       return rechazadas == 1
           ? '1 cambio fue rechazado por el servidor'

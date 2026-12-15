@@ -266,8 +266,10 @@ class Botones extends StatelessWidget {
               try {
                 await authController.signInCt(
                     emailController.text, passwordController.text);
+                if (!context.mounted) return;
                 context.go('/app_entry');
               } catch (error) {
+                if (!context.mounted) return;
                 final capturaError = error.toString();
                 if (capturaError.contains('missing email or phone')) {
                   return onError('Por favor, ingrese correo y contraseña');

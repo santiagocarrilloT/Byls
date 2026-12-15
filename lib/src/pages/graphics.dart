@@ -53,6 +53,7 @@ class _GraphicsViewState extends State<GraphicsView> {
     final authService = Provider.of<AuthController>(context, listen: false);
     final userId = authService.currentUser?.id;
     final cuentasUsuario = await CuentaModel.getCuentas(userId!);
+      if (!mounted) return;
     setState(() {
       cuentas = cuentasUsuario;
       if (cuentas.isNotEmpty) {
@@ -75,6 +76,7 @@ class _GraphicsViewState extends State<GraphicsView> {
     try {
       List<IncomeModel> transacciones =
           await IncomeModel.getTransacciones(idCuenta);
+      if (!mounted) return;
 
       setState(() {
         futureIngresos = transacciones;
@@ -100,6 +102,7 @@ class _GraphicsViewState extends State<GraphicsView> {
     final userId = authService.currentUser?.id;
     final categoriasUsuario =
         await CategoriasusuarioModel.getCategoriasNombre(userId!);
+      if (!mounted) return;
     setState(() {
       categoriasUsuariosColor = categoriasUsuario;
     });
@@ -110,6 +113,7 @@ class _GraphicsViewState extends State<GraphicsView> {
     final userId = authService.currentUser?.id;
     final categoriasUsuario =
         await CategoriasusuarioModel.getCategoriasIcono(userId!);
+      if (!mounted) return;
     setState(() {
       categoriasUsuariosIcono = categoriasUsuario;
     });
@@ -390,7 +394,7 @@ class _GraphicsViewState extends State<GraphicsView> {
                                 Opciones.habilitarPuntuacion
                                     ? formatoUtils.formatNumber(
                                         filteredTransacciones[index]
-                                            .montoTransaccion)
+                                            .montoTransaccionExacto)
                                     : '\$ ${filteredTransacciones[index].montoTransaccion}',
                                 style: const TextStyle(
                                   color: Color(0xFFFFFFFF),
@@ -425,6 +429,7 @@ class _GraphicsViewState extends State<GraphicsView> {
       PieChartData(
         sections: data.map((datosCuentas) {
           return PieChartSectionData(
+            value: datosCuentas.montoTransaccion.abs(),
             color: getColor(datosCuentas.nombreCategoria.toString()),
             titleStyle: const TextStyle(color: Colors.white),
           );

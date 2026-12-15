@@ -59,7 +59,7 @@ printf 'Directorio de evidencias: %s\n' "$run_dir"
 
 # Ningún Node del preflight hereda NODE_OPTIONS, NODE_PATH ni .env.
 docker_local info >/dev/null
-clean_env "$node_bin" -e 'if (+process.versions.node.split(".")[0] < 20) process.exit(1)'
+clean_env "$node_bin" -e 'if (+process.versions.node.split(".")[0] < 26) process.exit(1)'
 test -d "$repo/backend/node_modules"
 test -f "$repo/backend/test/helpers/mongo-aislado.cjs"
 test -f "$repo/backend/test/money.test.js"

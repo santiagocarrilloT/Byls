@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 class ExchangeRate {
   final String divisaActual;
   final String divisaNueva;
@@ -15,7 +16,7 @@ class ExchangeRate {
     return ExchangeRate(
       divisaActual: from,
       divisaNueva: to,
-      cantidad: (json['tasa'] as num).toDouble(),
+      cantidad: Dinero.visual(json['tasa']),
     );
   }
 }

@@ -2,12 +2,15 @@
 
 ## Estado y alcance
 
-Implementado, pero **no activado en los endpoints**. `backend/src/money.js` es un
-núcleo independiente. No reemplaza `dec()`, `num()` ni `serializar()` de `utils.js`.
-No modifica saldos, documentos, rutas, JSON vigente, Flutter ni colas offline.
+El núcleo se utiliza ahora en las operaciones activas del backend mediante
+`utils.js`, movimientos, transferencias, pagos, presupuestos y reportes. Flutter
+conserva cadenas en modelos, formularios, caché versionada y cola; usa coeficientes
+BigInt para sumar/restar/comparar, y double solo para representación visual.
 
-Las políticas siguientes están aprobadas para este núcleo. La futura versión de
-la API, su mecanismo de negociación y el despliegue compatible siguen pendientes.
+Se eligió una actualización coordinada del contrato existente `/api`, sin duplicar
+rutas v2. Backend y frontend deben desplegarse juntos. La validación de integración
+MongoDB y widgets de esta revisión sigue pendiente cuando el sandbox impide Docker
+o sockets; la activación en código no implica certificación de esos recorridos.
 
 ## Representación y entradas
 
@@ -24,8 +27,10 @@ la API, su mecanismo de negociación y el despliegue compatible siguen pendiente
 
 La representación interna es un objeto inmutable del núcleo, con BigNumber
 privado. No expone su configuración ni permite coerción aritmética implícita.
-`serializar()` y `toJSON()` producen cadenas sin exponentes; esto no cambia las
-respuestas existentes porque las rutas todavía no utilizan el módulo.
+`serializar()` y `toJSON()` producen cadenas sin exponentes, también en las
+respuestas actuales. El reviver HTTP acepta por compatibilidad exclusivamente
+números cuyo token original sea entero seguro sin exponentes; rechaza fracciones
+numéricas incluso si Number las habría redondeado a un entero.
 
 ## Importes
 
@@ -34,7 +39,7 @@ respuestas existentes porque las rutas todavía no utilizan el módulo.
 - Hasta seis posiciones decimales efectivas: los ceros finales no cuentan.
 - Mínimo positivo: `0.000001`. Cero es válido salvo política de signo positiva.
 - Saldos y resultados netos: signo `cualquiera` por defecto.
-- Contextos futuros de movimientos, transferencias y pagos: signo `positivo`.
+- Movimientos, transferencias y pagos: signo `positivo`.
 - También existe `noNegativo` para contextos que permitan cero.
 - Exceso de escala o magnitud se rechaza; nunca se corrige redondeando entradas.
 
@@ -51,7 +56,7 @@ moneda y las reglas de negocio de presupuestos/preferencias no cambian aquí.
 - Máximo: `9999999999999999.999999999999999999` (34 dígitos significativos).
 - `0.0000001` es tasa válida, pero importe inválido por escala.
 - Porcentajes no se parsean como dinero ni tasas. Los endpoints actuales conservan
-  el porcentaje de alerta entero 1..100; su integración exacta queda pendiente.
+  el porcentaje de alerta entero 1..100; las comparaciones usan productos exactos.
 
 El núcleo no asigna códigos de moneda ni obtiene tasas. El llamador deberá
 verificar origen/destino; no hay tasa predeterminada 1 para monedas distintas.
@@ -150,14 +155,15 @@ y un rango más amplio para no aplicar underflow antes de este control.
 | `RECURSOS` | Resultado intermedio demasiado extenso. |
 | `COERCION` | Intento de aritmética JavaScript implícita. |
 
-No se asignan todavía estados HTTP ni mensajes a endpoints. Esa traducción será
-responsabilidad de la futura integración.
+Los errores del contrato devuelven HTTP 400 y un código sin incluir el importe.
+Cotización ausente: 422; operación contable restringida: 409.
 
 ## Dependencia y pruebas
 
 `bignumber.js` 9.3.1 se declara como dependencia directa exacta. Ya estaba en el
 lockfile como dependencia opcional transitiva; no se actualizan otros paquetes.
-BigInt y CommonJS son compatibles con el requisito Node >=18 del backend.
+El backend requiere Node >=26, línea validada para el reviver JSON con token
+original. El motor BigInt y CommonJS no requieren una dependencia adicional.
 
 Pruebas aisladas, sin MongoDB ni servicios (desde la raíz):
 
@@ -170,30 +176,35 @@ puede ejecutar con `node backend/test/money.test.js` y
 `node backend/test/recovery-disabled.test.js`; ambos utilizan `node:test`.
 No ejecutar `npm test` sin MongoDB desechable: también selecciona la integración.
 
-## Integración pendiente y otros hallazgos
+## Integración activa, restricciones y pendientes
 
-1. H06.1 (esta entrega): núcleo, contrato, dependencia y pruebas aisladas.
-2. H06.2: diseñar y acordar la versión explícita de API y adaptar primero un flujo
-   financiero completo; entradas, cálculos, persistencia y respuesta exactos.
-   No sustituir helpers globalmente de manera parcial.
-3. Extender escrituras/reversiones y lecturas derivadas, con pruebas de MongoDB
-   desechable y regresiones C01/H01/H02/H10.
-4. Integrar modelos/formularios Flutter y contrato textual; después cachés y colas
-   versionadas, sin perder operaciones pendientes ni asumir exactitud retrospectiva.
-5. Activar gradualmente; auditar históricos en modo lectura. Cualquier migración o
-   reparación necesita autorización independiente.
+- Cuentas: entradas/saldos exactos; ajustar saldo usa transacción MongoDB con
+  relectura/reintento, conservando `saldo_inicial + movimientos`.
+- Ingresos, gastos, transferencias y pagos: importes positivos; cálculos exactos,
+  escrituras Decimal128 y reversiones con cantidades almacenadas. Renombrar un
+  movimiento no revalora su importe base con una tasa nueva.
+- Presupuestos/reportes: sumas y comparaciones decimales, fin de periodo incluido;
+  moneda base diferente produce rechazo explícito en lugar de sumar unidades.
+- Tasas: el reviver JSON nativo captura el token original del proveedor antes de
+  Number; admite exponentes internos sin pérdida. No acepta tasas cargadas por
+  usuarios. Inversa directa por cociente/resto, sin invertir primero una tasa
+  redondeada para calcular el importe.
+- H07/H09: conversión global y cambio de moneda contable restringidos (409).
+- H08: falta de tasa confiable produce 422, nunca equivalencia implícita.
+- H12: gráfico histórico patrimonial restringido; no hay reconstrucción automática.
+- H13/H14: cola conservada por usuario, incluso después de logout o 4xx; confirmación
+  y reescritura de identificadores en una sola persistencia JSON. Corrupción se
+  comunica sin sobrescribir los datos. No implica cifrado integral del dispositivo.
 
-Relaciones pendientes, sin correcciones en esta etapa:
+No se migran documentos históricos ni se intenta adivinar valores originales ya
+alterados. La lectura histórica permite representar texto Decimal128 fuera del
+nuevo contrato. Operaciones contables que no lo puedan conservar se rechazan.
+Los clientes antiguos deben actualizarse junto al servidor; colas antiguas con
+números inseguros quedan retenidas para revisión, sin conversión ficticiamente exacta.
 
-- H07: una tasa única no sirve para cuentas de monedas diferentes. El núcleo no
-  elige pares ni ejecuta conversión masiva.
-- H08: tasa ausente no es equivalencia; los convertidores necesitan una tasa válida.
-- H09: cambiar moneda principal necesita preservar unidades de reportes/presupuestos.
-- H11: exactitud no evita sobrescritura concurrente de movimientos por ajustes.
-- H12: exactitud no garantiza vigencia ni valoración correcta de snapshots históricos.
-- H13/H14: conservar importes textuales no resuelve pérdida de cola ni confirmación
-  y reescritura no atómica de identificadores offline.
-
-Tampoco se instala un parser JSON del proveedor: el flujo de tasas activo sigue
-recibiendo números y debe adaptarse posteriormente sin fingir que convertirlos a
-texto recupera dígitos perdidos.
+Las pruebas cambiaron de expectativas únicamente donde el comportamiento anterior
+violaba estas garantías: números JSON ahora son texto, conversión masiva se rechaza,
+snapshots dudosos no se muestran y los rechazos/logout ya no eliminan la cola.
+Se mantienen regresiones y se añaden casos de exactitud, revocación e idempotencia.
+Falta ejecutar las pruebas MongoDB desechable y Flutter completas en un entorno
+que permita sus sockets; no se consideran aprobadas por inspección.

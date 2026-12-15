@@ -1,4 +1,4 @@
-const { ObjectId, Decimal128 } = require('mongodb');
+const { ObjectId, Decimal128, Int32 } = require('mongodb');
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -7,26 +7,25 @@ class HttpError extends Error {
   }
 }
 
-/** Convierte un número/texto a Decimal128 (los montos van en Decimal128 por exactitud). */
+// Contrato activo: texto decimal exacto. Compatibilidad numérica solo enteros seguros.
+const M = require('./money');
+function entrada(valor) {
+  if (typeof valor === 'number') {
+    if (!Number.isSafeInteger(valor)) throw new HttpError(400, 'Envía el importe como cadena decimal exacta');
+    return String(valor);
+  }
+  return valor;
+}
 function dec(valor) {
-  if (valor instanceof Decimal128) return valor;
-  if (valor === null || valor === undefined || valor === '') throw new HttpError(400, 'Monto requerido');
-  const n = Number(valor);
-  if (!Number.isFinite(n)) throw new HttpError(400, `Monto inválido: ${valor}`);
-  // Redondeo a 6 decimales para evitar basura de punto flotante (0.1 + 0.2).
-  return Decimal128.fromString(n.toFixed(6).replace(/\.?0+$/, '') || '0');
+  return M.aDecimal128Importe(valor instanceof Decimal128 ? M.desdeDecimal128(valor) : entrada(valor));
 }
-
-function decONull(valor) {
-  return valor === null || valor === undefined || valor === '' ? null : dec(valor);
-}
-
-/** Decimal128 -> number (para responder JSON y hacer cálculos simples). */
+function decONull(valor) { return valor === null || valor === undefined ? null : dec(valor); }
 function num(valor) {
-  if (valor === null || valor === undefined) return 0;
-  if (valor instanceof Decimal128) return Number(valor.toString());
-  return Number(valor);
+  return M.serializar(valor instanceof Decimal128 ? M.desdeDecimal128(valor) : entrada(valor));
 }
+function positivo(valor) { return M.serializar(M.validarImporte(entrada(valor), { signo: 'positivo' })); }
+function tasa(valor) { return M.serializar(M.validarTasa(entrada(valor))); }
+function decTasa(valor) { return M.aDecimal128Tasa(tasa(valor)); }
 
 function oid(valor, campo = 'id') {
   if (valor instanceof ObjectId) return valor;
@@ -58,11 +57,12 @@ function tipoMovimiento(valor) {
   return t;
 }
 
-/** Recorre un documento y deja ObjectId como texto, Decimal128 como número y Date como ISO. */
+/** Recorre un documento y deja ObjectId como texto, Decimal128 como cadena decimal y Date como ISO. */
 function serializar(valor) {
   if (valor === null || valor === undefined) return valor;
+  if (valor instanceof Int32) return valor.value;
   if (valor instanceof ObjectId) return valor.toHexString();
-  if (valor instanceof Decimal128) return Number(valor.toString());
+  if (valor instanceof Decimal128) return M.serializar(M.desdeDecimal128(valor));
   if (valor instanceof Date) return valor.toISOString();
   if (Array.isArray(valor)) return valor.map(serializar);
   if (typeof valor === 'object') {
@@ -128,4 +128,4 @@ function filtroFecha(query, campo = 'fecha') {
 /** Envuelve un handler async para que los errores lleguen al middleware de errores. */
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-module.exports = { HttpError, dec, decONull, num, oid, oidONull, fecha, moneda, tipoMovimiento, serializar, rangoPeriodo, filtroFecha, ah };
+module.exports = { HttpError, dec, decONull, num, positivo, tasa, decTasa, oid, oidONull, fecha, moneda, tipoMovimiento, serializar, rangoPeriodo, filtroFecha, ah };

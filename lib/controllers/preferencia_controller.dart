@@ -15,7 +15,7 @@ class PreferenciaController {
     // Evita que guardar sin cambios vuelva a procesar el umbral en el backend.
     if (original != null &&
         preferencias.monedaPrincipal == original.monedaPrincipal &&
-        preferencias.umbralGastoHormiga == original.umbralGastoHormiga &&
+        preferencias.umbralGastoHormigaExacto == original.umbralGastoHormigaExacto &&
         preferencias.frecuenciaHormigaMinima == original.frecuenciaHormigaMinima &&
         preferencias.porcentajeAlertaPresupuesto ==
             original.porcentajeAlertaPresupuesto) {
@@ -23,7 +23,7 @@ class PreferenciaController {
     }
     final cuerpo = preferencias.toMap();
     if (original != null) {
-      if (preferencias.umbralGastoHormiga == original.umbralGastoHormiga) {
+      if (preferencias.umbralGastoHormigaExacto == original.umbralGastoHormigaExacto) {
         cuerpo.remove('umbral_gasto_hormiga');
       }
       if (preferencias.monedaPrincipal == original.monedaPrincipal) {

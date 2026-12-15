@@ -13,7 +13,7 @@ void main() {
       metodo: 'POST',
       ruta: '/transacciones',
       uid: 'u1',
-      cuerpo: {'monto': 10},
+      cuerpo: {'monto': '10'},
       idLocal: 'tmp-1',
     ));
     await ColaSincronizacion.encolar(OperacionPendiente.nueva(
@@ -53,7 +53,7 @@ void main() {
       metodo: 'POST',
       ruta: '/transacciones',
       uid: 'u1',
-      cuerpo: {'monto': 1},
+      cuerpo: {'monto': '1'},
     );
 
     final reintento = op.conIntento();
@@ -68,7 +68,7 @@ void main() {
       metodo: 'POST',
       ruta: '/cuentas/tmp-1/movimientos',
       uid: 'u1',
-      cuerpo: {'cuenta_id': 'tmp-1', 'cuenta_destino_id': 'tmp-2', 'monto': 5},
+      cuerpo: {'cuenta_id': 'tmp-1', 'cuenta_destino_id': 'tmp-2', 'monto': '5'},
       query: {'cuenta_id': 'tmp-1'},
     );
 
@@ -77,7 +77,7 @@ void main() {
     expect(reescrita.ruta, '/cuentas/real-1/movimientos');
     expect(reescrita.cuerpo['cuenta_id'], 'real-1');
     expect(reescrita.cuerpo['cuenta_destino_id'], 'tmp-2');
-    expect(reescrita.cuerpo['monto'], 5);
+    expect(reescrita.cuerpo['monto'], '5');
     expect(reescrita.query['cuenta_id'], 'real-1');
     expect(reescrita.idLocal, op.idLocal);
   });
@@ -93,4 +93,32 @@ void main() {
 
     expect(await ColaSincronizacion.cargar('u1'), hasLength(2));
   });
+  test('confirmar persiste juntos el borrado y los ids dependientes', () async {
+    final padre = OperacionPendiente.nueva(metodo: 'POST', ruta: '/cuentas', uid: 'u1', idLocal: 'tmp');
+    final hija = OperacionPendiente.nueva(metodo: 'POST', ruta: '/transacciones', uid: 'u1', cuerpo: {'cuenta_id': 'tmp', 'monto': '0.1'});
+    await ColaSincronizacion.encolar(padre);
+    await ColaSincronizacion.encolar(hija);
+    await ColaSincronizacion.confirmar('u1', padre.id, {'tmp': 'real'});
+    final recargada = await ColaSincronizacion.cargar('u1');
+    expect(recargada, hasLength(1));
+    expect(recargada.single.cuerpo['cuenta_id'], 'real');
+    expect(recargada.single.cuerpo['monto'], '0.1');
+  });
+  test('una cola ilegible no se interpreta vacía ni se sobrescribe', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('byls_cola_u1', '{ilegible');
+    await expectLater(ColaSincronizacion.cargar('u1'), throwsStateError);
+    await expectLater(ColaSincronizacion.encolar(OperacionPendiente.nueva(metodo: 'POST', ruta: '/cuentas', uid: 'u1')), throwsStateError);
+    expect(prefs.getString('byls_cola_u1'), '{ilegible');
+  });
+
+  test('un reintento del mismo POST no duplica la intención persistida', () async {
+    SharedPreferences.setMockInitialValues({});
+    final a = OperacionPendiente.nueva(metodo: 'POST', ruta: '/cuentas', uid: 'u1', idLocal: 'intencion-1');
+    final b = OperacionPendiente.nueva(metodo: 'POST', ruta: '/cuentas', uid: 'u1', idLocal: 'intencion-1');
+    expect(await ColaSincronizacion.encolar(a), isTrue);
+    expect(await ColaSincronizacion.encolar(b), isFalse);
+    expect((await ColaSincronizacion.cargar('u1')).length, 1);
+  });
+
 }

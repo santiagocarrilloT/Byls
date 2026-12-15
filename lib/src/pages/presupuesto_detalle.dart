@@ -128,7 +128,7 @@ class _PresupuestoDetalleState extends State<PresupuestoDetalle> {
     }
   }
 
-  String _fmt(double v) => _formato.format(v);
+  String _fmt(Object v) => v is String ? v : _formato.format(v);
 
   (IconData, Color, String) _tendenciaUI(PresupuestoModel p) {
     // mejora = gastó menos que el periodo anterior (buena señal, verde).
@@ -228,11 +228,11 @@ class _PresupuestoDetalleState extends State<PresupuestoDetalle> {
                 children: [
                   Expanded(
                       child: _dato('Ingreso del periodo',
-                          '${_fmt(p.ingresoPeriodo)} ${p.moneda}')),
+                          '${_fmt(p.ingresoPeriodoExacto)} ${p.moneda}')),
                   Expanded(
                     child: _dato(
                       'Disponible para gastar',
-                      '${_fmt(p.disponibleParaGastar)} ${p.moneda}',
+                      '${_fmt(p.disponibleParaGastarExacto)} ${p.moneda}',
                       color: p.disponibleParaGastar < 0
                           ? const Color(0xFFF44336)
                           : const Color(0xFF4CAF50),
@@ -245,10 +245,10 @@ class _PresupuestoDetalleState extends State<PresupuestoDetalle> {
                 children: [
                   Expanded(
                       child: _dato('Gastado en el periodo',
-                          '${_fmt(p.gastadoTotal)} ${p.moneda}')),
+                          '${_fmt(p.gastadoTotalExacto)} ${p.moneda}')),
                   Expanded(
                       child: _dato('Periodo anterior',
-                          '${_fmt(p.gastadoPeriodoAnterior)} ${p.moneda}')),
+                          '${_fmt(p.gastadoPeriodoAnteriorExacto)} ${p.moneda}')),
                 ],
               ),
               const SizedBox(height: 12),
@@ -365,7 +365,7 @@ class _PresupuestoDetalleState extends State<PresupuestoDetalle> {
             ),
             const SizedBox(height: 6),
             Text(
-              '${_fmt(c.gastado)} de ${_fmt(c.limite)} ${p.moneda} (${pct.toStringAsFixed(0)}%)',
+              '${_fmt(c.gastadoExacto)} de ${_fmt(c.limiteExacto)} ${p.moneda} (${pct.toStringAsFixed(0)}%)',
               style: const TextStyle(color: Colors.white70, fontSize: 12),
             ),
           ],

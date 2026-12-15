@@ -3,7 +3,8 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { getDb } = require('../db');
-const { HttpError, ah } = require('../utils');
+const { HttpError, ah, oid } = require('../utils');
+const limitarIntentos = require('../auth_limiter');
 const { firmarToken, autenticar } = require('../auth');
 
 const r = express.Router();
@@ -18,8 +19,8 @@ function limpiarEmail(email) {
 }
 
 function validarPassword(password) {
-  if (typeof password !== 'string' || password.length < MIN_PASSWORD) {
-    throw new HttpError(400, `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres`);
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD || Buffer.byteLength(password, 'utf8') > 72) {
+    throw new HttpError(400, `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres y como máximo 72 bytes UTF-8`);
   }
   return password;
 }
@@ -27,7 +28,7 @@ function validarPassword(password) {
 const respuestaSesion = (u) => ({ token: firmarToken(u), usuario: { id: u._id.toHexString(), email: u.email } });
 
 // POST /api/auth/registro { email, password } -> { token, usuario }
-r.post('/registro', ah(async (req, res) => {
+r.post('/registro', limitarIntentos, ah(async (req, res) => {
   const email = limpiarEmail(req.body.email);
   const password = validarPassword(req.body.password);
   const doc = {
@@ -48,8 +49,9 @@ r.post('/registro', ah(async (req, res) => {
 }));
 
 // POST /api/auth/login { email, password } -> { token, usuario }
-r.post('/login', ah(async (req, res) => {
+r.post('/login', limitarIntentos, ah(async (req, res) => {
   const email = limpiarEmail(req.body.email);
+  if (typeof req.body.password !== 'string' || Buffer.byteLength(req.body.password, 'utf8') > 72) throw new HttpError(401, 'Correo o contraseña incorrectos');
   const u = await usuarios().findOne({ email });
   const ok = u && (await bcrypt.compare(String(req.body.password || ''), u.password_hash));
   if (!ok) throw new HttpError(401, 'Correo o contraseña incorrectos');
@@ -74,7 +76,10 @@ r.post('/verificar-codigo', recuperacionNoDisponible);
 // POST /api/auth/cambiar-password { nueva } (requiere sesión)
 r.post('/cambiar-password', autenticar, ah(async (req, res) => {
   const nueva = validarPassword(req.body.nueva);
-  await usuarios().updateOne({ email: req.email }, { $set: { password_hash: await bcrypt.hash(nueva, 10) } });
+  const r = await usuarios().updateOne({ _id: oid(req.uid), $expr: {
+    $eq: [{ $ifNull: ['$session_version', 0] }, req.sessionVersion],
+  } }, { $set: { password_hash: await bcrypt.hash(nueva, 10) }, $inc: { session_version: 1 } });
+  if (!r.matchedCount) throw new HttpError(401, 'La sesión ha caducado');
   res.json({ ok: true });
 }));
 

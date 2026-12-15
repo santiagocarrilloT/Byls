@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -40,7 +41,19 @@ class ApiService {
 
   static String get baseUrl {
     if (baseUrlOverride != null) return baseUrlOverride!;
-    if (_urlDefinida.isNotEmpty) return _urlDefinida;
+    if (_urlDefinida.isNotEmpty) {
+      final destino = Uri.parse(_urlDefinida);
+      final partes = destino.host.split('.').map(int.tryParse).toList();
+      final ipv4 = partes.length == 4 && partes.every((n) => n != null && n >= 0 && n <= 255);
+      final local = ['localhost', '127.0.0.1', '::1'].contains(destino.host) ||
+          (ipv4 && (partes[0] == 10 || (partes[0] == 192 && partes[1] == 168) ||
+              (partes[0] == 172 && partes[1]! >= 16 && partes[1]! <= 31)));
+      if (destino.scheme != 'https' && (kReleaseMode || destino.scheme != 'http' || !local)) {
+        throw StateError('La configuración de entrega requiere API_URL con HTTPS');
+      }
+      return _urlDefinida;
+    }
+    if (kReleaseMode) throw StateError('Configura API_URL con HTTPS para la entrega');
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return 'http://10.0.2.2:3000/api';
     }
@@ -66,7 +79,7 @@ class ApiService {
   static bool Function()? proveedorOnline;
 
   /// Guarda una escritura pendiente. Lo registra SyncService.
-  static Future<void> Function(OperacionPendiente operacion)? encolador;
+  static Future<bool> Function(OperacionPendiente operacion)? encolador;
 
   /// Transporte HTTP alternativo (pruebas). Si es `null` se usa `http`.
   static Future<dynamic> Function(
@@ -191,24 +204,27 @@ class ApiService {
   // ---------------------------------------------------------------------------
 
   static Future<dynamic> get(String ruta, {Map<String, dynamic>? query}) async {
-    final usarCache = !ruta.startsWith('/auth');
+    final propietario = Sesion.usuario?.id;
+    final usarCache = !ruta.startsWith('/auth') && Sesion.activa;
 
     if (proveedorOnline?.call() == false) {
       if (usarCache) {
         final guardado = await AlmacenLocal.leer(ruta, query);
-        if (guardado != null) return guardado.datos;
+        if (guardado != null && Sesion.usuario?.id == propietario) return guardado.datos;
       }
       throw http.ClientException('Sin conexión', _uri(ruta, query));
     }
 
     try {
       final datos = await _enviar('GET', ruta, query: query);
-      if (usarCache) await AlmacenLocal.guardar(ruta, query, datos);
+      if (usarCache && Sesion.usuario?.id == propietario) {
+        await AlmacenLocal.paraUsuario(propietario!, () => AlmacenLocal.guardar(ruta, query, datos));
+      }
       return datos;
     } catch (e) {
       if (usarCache && esFalloRed(e)) {
         final guardado = await AlmacenLocal.leer(ruta, query);
-        if (guardado != null) return guardado.datos;
+        if (guardado != null && Sesion.usuario?.id == propietario) return guardado.datos;
       }
       rethrow;
     }
@@ -253,6 +269,16 @@ class ApiService {
     Map<String, dynamic>? query,
     required bool encolable,
   }) async {
+    final propietario = Sesion.usuario?.id;
+    dynamic normalizar(String clave, dynamic valor) {
+      const monetarios = {'saldo', 'saldo_inicial', 'monto', 'monto_origen', 'monto_destino',
+        'ingreso_periodo', 'limite', 'umbral_gasto_hormiga', 'tasa'};
+      if (monetarios.contains(clave)) return Dinero.texto(valor, tasa: clave == 'tasa');
+      if (valor is Map) return valor.map((k, v) => MapEntry(k, normalizar(k.toString(), v)));
+      if (valor is List) return valor.map((v) => normalizar('', v)).toList();
+      return valor;
+    }
+    cuerpo = Map<String, dynamic>.from(normalizar('', cuerpo) as Map);
     final sinRed = proveedorOnline?.call() == false;
 
     if (sinRed) {
@@ -265,7 +291,7 @@ class ApiService {
     try {
       return await _enviar(metodo, ruta, query: query, cuerpo: cuerpo);
     } catch (e) {
-      if (encolable && Sesion.activa && esFalloRed(e)) {
+      if (encolable && Sesion.activa && Sesion.usuario?.id == propietario && esFalloRed(e)) {
         return _encolarYReflejar(metodo, ruta, cuerpo, query);
       }
       rethrow;
@@ -279,27 +305,44 @@ class ApiService {
     Map<String, dynamic> cuerpo,
     Map<String, dynamic>? query,
   ) async {
+    final propietario = Sesion.usuario?.id;
+    if (ruta == '/transferencias' && metodo == 'POST') {
+      final cache = await AlmacenLocal.leer('/cuentas', null);
+      final cuentas = cache?.datos is List ? cache!.datos as List : const [];
+      String? monedaDe(dynamic id) {
+        for (final c in cuentas) {
+          if (c is Map && c['_id'] == id && c['moneda'] is String) return c['moneda'] as String;
+        }
+        return null;
+      }
+      final origen = monedaDe(cuerpo['cuenta_origen_id']);
+      final destino = monedaDe(cuerpo['cuenta_destino_id']);
+      if (origen == null || destino == null || origen != destino || cuerpo.containsKey('tasa') || cuerpo.containsKey('monto_destino')) {
+        throw ApiException(409, 'La transferencia requiere conexión para verificar las monedas y cotizaciones.');
+      }
+    }
     final guardar = encolador;
     if (guardar == null || !Sesion.activa) {
       throw http.ClientException('Sin conexión', _uri(ruta, query));
     }
 
+    if (Sesion.usuario?.id != propietario || propietario == null) throw ApiException(401, 'La sesión cambió; vuelve a iniciar sesión');
     final idLocal = cuerpo['id_local'] as String?;
-    await guardar(OperacionPendiente.nueva(
+    final nueva = await guardar(OperacionPendiente.nueva(
       metodo: metodo,
       ruta: ruta,
-      uid: Sesion.usuario!.id,
+      uid: propietario,
       cuerpo: cuerpo,
       query: query ?? const {},
       idLocal: idLocal,
     ));
-    await ActualizacionOptimista.aplicar(
+    if (nueva && Sesion.usuario?.id == propietario) await AlmacenLocal.paraUsuario(propietario, () => ActualizacionOptimista.aplicar(
       metodo: metodo,
       ruta: ruta,
       cuerpo: cuerpo,
       query: query ?? const {},
       idLocal: idLocal,
-    );
+    ));
 
     // Respuesta sintética: los llamadores actuales no leen el cuerpo de estas
     // escrituras; solo necesitan saber que se guardó.
@@ -322,7 +365,7 @@ class ApiService {
     return texto[0].toUpperCase() + texto.substring(1).toLowerCase();
   }
 
-  static double aDouble(dynamic v) => v == null ? 0.0 : (v as num).toDouble();
+  static double aDouble(dynamic v) => Dinero.visual(v);
 }
 
 class ApiException implements Exception {

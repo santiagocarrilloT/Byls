@@ -1,4 +1,4 @@
-import 'package:byls_app/services/api_service.dart';
+import 'package:byls_app/utils/dinero.dart';
 import 'package:flutter/material.dart';
 
 /// Límite por categoría dentro de un presupuesto (RF-16–20).
@@ -6,24 +6,26 @@ import 'package:flutter/material.dart';
 class CategoriaPresupuesto {
   final String categoriaId;
   final String nombreCategoria;
-  final double limite;
-  final double gastado;
+  final String limiteExacto;
+  double get limite => Dinero.visual(limiteExacto);
+  final String gastadoExacto;
+  double get gastado => Dinero.visual(gastadoExacto);
   final String estado;
 
-  const CategoriaPresupuesto({
+  CategoriaPresupuesto({
     required this.categoriaId,
     required this.nombreCategoria,
-    required this.limite,
-    this.gastado = 0,
+    required Object limite,
+    Object gastado = 0,
     this.estado = 'cumplido',
-  });
+  }) : limiteExacto = Dinero.lectura(limite), gastadoExacto = Dinero.lectura(gastado);
 
   factory CategoriaPresupuesto.fromMap(Map<String, dynamic> map) {
     return CategoriaPresupuesto(
       categoriaId: map['categoria_id']?.toString() ?? '',
       nombreCategoria: map['nombre_categoria']?.toString() ?? 'Categoría',
-      limite: ApiService.aDouble(map['limite']),
-      gastado: ApiService.aDouble(map['gastado']),
+      limite: map['limite'],
+      gastado: map['gastado'],
       estado: map['estado']?.toString() ?? 'cumplido',
     );
   }
@@ -31,7 +33,7 @@ class CategoriaPresupuesto {
   /// Forma que espera POST/PUT /presupuestos.
   Map<String, dynamic> toMap() => {
         'categoria_id': categoriaId,
-        'limite': limite,
+        'limite': limiteExacto,
       };
 
   /// 0..n (puede pasar de 1 si está excedido; la UI lo acota para la barra).
@@ -69,29 +71,32 @@ class PresupuestoModel {
   final DateTime periodoInicio;
   final DateTime periodoFin;
   final String moneda;
-  final double ingresoPeriodo;
-  final double disponibleParaGastar;
-  final double gastadoPeriodoAnterior;
+  final String ingresoPeriodoExacto;
+  double get ingresoPeriodo => Dinero.visual(ingresoPeriodoExacto);
+  final String disponibleParaGastarExacto;
+  double get disponibleParaGastar => Dinero.visual(disponibleParaGastarExacto);
+  final String gastadoPeriodoAnteriorExacto;
+  double get gastadoPeriodoAnterior => Dinero.visual(gastadoPeriodoAnteriorExacto);
   final String tendencia; // mejora | desmejora | igual
   final DateTime? creadoEn;
   final DateTime? actualizadoEn;
   final List<CategoriaPresupuesto> categorias;
 
-  const PresupuestoModel({
+  PresupuestoModel({
     required this.id,
     required this.nombre,
     required this.tipoPeriodo,
     required this.periodoInicio,
     required this.periodoFin,
     required this.moneda,
-    required this.ingresoPeriodo,
-    required this.disponibleParaGastar,
-    required this.gastadoPeriodoAnterior,
+    required Object ingresoPeriodo,
+    required Object disponibleParaGastar,
+    required Object gastadoPeriodoAnterior,
     required this.tendencia,
     this.creadoEn,
     this.actualizadoEn,
     required this.categorias,
-  });
+  }) : ingresoPeriodoExacto = Dinero.lectura(ingresoPeriodo), disponibleParaGastarExacto = Dinero.lectura(disponibleParaGastar), gastadoPeriodoAnteriorExacto = Dinero.lectura(gastadoPeriodoAnterior);
 
   factory PresupuestoModel.fromMap(Map<String, dynamic> map) {
     DateTime? fecha(String clave) => map[clave] == null
@@ -105,10 +110,10 @@ class PresupuestoModel {
       periodoInicio: fecha('periodo_inicio') ?? DateTime.now(),
       periodoFin: fecha('periodo_fin') ?? DateTime.now(),
       moneda: map['moneda']?.toString() ?? '',
-      ingresoPeriodo: ApiService.aDouble(map['ingreso_periodo']),
-      disponibleParaGastar: ApiService.aDouble(map['disponible_para_gastar']),
+      ingresoPeriodo: map['ingreso_periodo'],
+      disponibleParaGastar: map['disponible_para_gastar'],
       gastadoPeriodoAnterior:
-          ApiService.aDouble(map['gastado_periodo_anterior']),
+          map['gastado_periodo_anterior'],
       tendencia: map['tendencia']?.toString() ?? 'igual',
       creadoEn: fecha('creado_en'),
       actualizadoEn: fecha('actualizado_en'),
@@ -125,14 +130,15 @@ class PresupuestoModel {
         'periodo_inicio': periodoInicio.toUtc().toIso8601String(),
         'periodo_fin': periodoFin.toUtc().toIso8601String(),
         'moneda': moneda,
-        'ingreso_periodo': ingresoPeriodo,
+        'ingreso_periodo': ingresoPeriodoExacto,
         'categorias': categorias.map((c) => c.toMap()).toList(),
       };
 
-  double get gastadoTotal =>
-      categorias.fold(0.0, (suma, c) => suma + c.gastado);
+  String get gastadoTotalExacto => categorias.fold('0', (String suma, c) => Dinero.sumar(suma, c.gastadoExacto));
+  double get gastadoTotal => Dinero.visual(gastadoTotalExacto);
 
-  double get limiteTotal => categorias.fold(0.0, (suma, c) => suma + c.limite);
+  String get limiteTotalExacto => categorias.fold('0', (String suma, c) => Dinero.sumar(suma, c.limiteExacto));
+  double get limiteTotal => Dinero.visual(limiteTotalExacto);
 
   double get porcentajeGlobal =>
       limiteTotal > 0 ? gastadoTotal / limiteTotal : 0;

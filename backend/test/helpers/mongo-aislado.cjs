@@ -1,10 +1,12 @@
 // Preloader exclusivo del ejecutor desechable; nunca se importa desde src/.
 const assert = require('node:assert/strict');
+let guardasActivas = false;
 
 function instalarGuardas(mongodb, net, { uri, base, proceso }) {
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9][0-9]*\/\?replicaSet=bylsTestRs&directConnection=true$/);
   assert.match(base, /^byls_test_byls_integration_[A-Za-z0-9_]+$/);
   assert.match(proceso, /^[0-9a-f]{24}$/);
+  guardasActivas = true;
   const Original = mongodb.MongoClient;
   async function verificar(cliente) {
     const h = await cliente.db('admin').command({ hello: 1 });
@@ -63,7 +65,7 @@ function instalarGuardas(mongodb, net, { uri, base, proceso }) {
   };
 }
 
-module.exports = { instalarGuardas };
+module.exports = { instalarGuardas, guardasActivas: () => guardasActivas };
 if (process.env.BYLS_TEST_GUARD === '1') {
   instalarGuardas(require('mongodb'), require('node:net'), {
     uri: process.env.MONGODB_URI,

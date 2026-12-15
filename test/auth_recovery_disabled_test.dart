@@ -55,7 +55,7 @@ void main() {
     expect(Sesion.token, 'sesion-original');
     expect(Sesion.usuario!.id, 'original');
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('byls_token'), 'sesion-original');
+    expect(prefs.getString('byls_token'), isNull, reason: 'El token solo permanece en memoria');
   });
 
   testWidgets('la pantalla informa la indisponibilidad y no solicita códigos',

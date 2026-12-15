@@ -28,15 +28,15 @@ void main() {
       '_id': 'p1', 'nombre': 'Mes', 'tipo_periodo': 'personalizado',
       'periodo_inicio': '2026-01-01T00:00:00Z',
       'periodo_fin': '2026-02-01T00:00:00Z', 'moneda': 'EUR',
-      'ingreso_periodo': 1000.123456, 'disponible_para_gastar': 900.0,
+      'ingreso_periodo': '1000.123456', 'disponible_para_gastar': '900',
       'gastado_periodo_anterior': 100.0, 'tendencia': 'igual',
       'categorias': [
         {'categoria_id': 'cat1', 'nombre_categoria': 'Comida',
-          'limite': 123.456789, 'gastado': 100.0, 'estado': 'cumplido'},
+          'limite': '123.456789', 'gastado': '100', 'estado': 'cumplido'},
       ],
     };
     preferencias = {
-      'moneda_principal': 'USD', 'umbral_gasto_hormiga': 1000.123456,
+      'moneda_principal': 'USD', 'umbral_gasto_hormiga': '1000.123456',
       'frecuencia_hormiga_minima': 3, 'porcentaje_alerta_presupuesto': 80,
     };
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async {
@@ -90,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  CuentaModel cuenta(String moneda, {double saldo = 1000.0}) => CuentaModel(
+  CuentaModel cuenta(String moneda, {Object saldo = '1000'}) => CuentaModel(
       idCuenta: 'c1', uid: 'u1', nombreCuenta: 'Original', saldo: saldo,
       tipoMoneda: moneda,
       icono: IconsByls.colecctionIcons.first['nombre'] as String);
@@ -100,7 +100,7 @@ void main() {
         (tester) async {
       await montar(tester, NewAccountMoney(cuenta: cuenta(moneda)));
       expect(tester.widget<TextField>(campo('Cantidad')).controller!.text,
-          '1000.0');
+          '1000');
       await guardar(tester, 'Actualizar cuenta');
       final cuerpo = escrituras.single['cuerpo'] as Map;
       expect(cuerpo.containsKey('saldo'), isFalse);
@@ -112,7 +112,7 @@ void main() {
   testWidgets('cambiar solo nombre conserva el importe completo y la moneda',
       (tester) async {
     await montar(tester,
-        NewAccountMoney(cuenta: cuenta('EUR', saldo: 1000.123456)));
+        NewAccountMoney(cuenta: cuenta('EUR', saldo: '1000.123456')));
     expect(tester.widget<TextField>(campo('Cantidad')).controller!.text,
         '1000.123456');
     await tester.enterText(campo('Nombre de la cuenta'), 'Nuevo nombre');
@@ -129,20 +129,20 @@ void main() {
     await tester.enterText(campo('Cantidad'), '-1234.56');
     await guardar(tester, 'Actualizar cuenta');
     final cuerpo = escrituras.single['cuerpo'] as Map;
-    expect(cuerpo['saldo'], -1234.56);
+    expect(cuerpo['saldo'], '-1234.56');
     expect(cuerpo.containsKey('moneda'), isFalse);
   });
 
-  for (final texto in ['1000', '1000.50']) {
-    testWidgets('crear cuenta admite $texto sin eliminar decimales',
+  for (final entry in {'1000': '1000', '1000.50': '1000.5'}.entries) {
+    testWidgets('crear cuenta admite ${entry.key} sin eliminar decimales',
         (tester) async {
       await montar(tester, const NewAccountMoney());
       await tester.enterText(campo('Nombre de la cuenta'), 'Nueva');
-      await tester.enterText(campo('Cantidad'), texto);
+      await tester.enterText(campo('Cantidad'), entry.key);
       await tester.tap(find.byType(CircleAvatar).first);
       await guardar(tester, 'Crear cuenta');
       final cuerpo = escrituras.single['cuerpo'] as Map;
-      expect(cuerpo['saldo_inicial'], texto == '1000' ? 1000.0 : 1000.5);
+      expect(cuerpo['saldo_inicial'], entry.value);
       expect(cuerpo['moneda'], 'COP');
     });
   }
@@ -183,9 +183,9 @@ void main() {
     await tester.enterText(campo('Límite'), '321.125');
     await guardar(tester, 'Guardar cambios');
     final cuerpo = escrituras.single['cuerpo'] as Map;
-    expect(cuerpo['ingreso_periodo'], 1500.25);
+    expect(cuerpo['ingreso_periodo'], '1500.25');
     expect(cuerpo['categorias'], [
-      {'categoria_id': 'cat1', 'limite': 321.125},
+      {'categoria_id': 'cat1', 'limite': '321.125'},
     ]);
     expect(cuerpo.containsKey('moneda'), isFalse);
   });
@@ -226,7 +226,7 @@ void main() {
     await tester.enterText(campo('Umbral de gasto hormiga'), '1234.50');
     await guardar(tester, 'Guardar preferencias');
     final cuerpo = escrituras.single['cuerpo'] as Map;
-    expect(cuerpo['umbral_gasto_hormiga'], 1234.5);
+    expect(cuerpo['umbral_gasto_hormiga'], '1234.5');
     expect(cuerpo.containsKey('moneda_principal'), isFalse);
   });
 
