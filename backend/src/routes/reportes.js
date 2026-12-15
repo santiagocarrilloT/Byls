@@ -1,12 +1,21 @@
+const M = require('../money');
 // Reportes con aggregation pipeline (RF-22 a RF-27).
 const express = require('express');
 const { getDb } = require('../db');
-const { num, oid, serializar, filtroFecha, ah } = require('../utils');
+const { HttpError, dec, num, oid, serializar, filtroFecha, ah } = require('../utils');
 const { preferencias } = require('../movimientos');
 const { saldoDiarioCalculado, backfill } = require('../saldos');
 const { cachear, clave } = require('../cache');
 
 const r = express.Router();
+r.use(ah(async (req, _res, next) => {
+  const pref = await preferencias(req.uid);
+  if (await getDb().collection('transacciones').findOne({ uid: req.uid,
+    tipo: { $in: ['ingreso', 'gasto'] }, moneda_base: { $ne: pref.moneda_principal } })) {
+    throw new HttpError(409, 'Reporte no verificable: contiene monedas base diferentes');
+  }
+  next();
+}));
 const TTL = 60; // RF-28: los reportes se cachean 60 s
 const tz = (q) => q.zona_horaria || 'America/Bogota';
 
@@ -35,9 +44,9 @@ r.get('/resumen', ah(async (req, res) => {
         },
       ])
       .toArray();
-    const ingresos = num(fila?.ingresos);
-    const gastos = num(fila?.gastos);
-    return { ingresos, gastos, balance: ingresos - gastos, cantidad: fila?.cantidad || 0 };
+    const ingresos = num(fila?.ingresos ?? 0);
+    const gastos = num(fila?.gastos ?? 0);
+    return { ingresos, gastos, balance: M.serializar(M.restar(ingresos, gastos)), cantidad: fila?.cantidad || 0 };
   });
   res.json(datos);
 }));
@@ -46,35 +55,10 @@ r.get('/resumen', ah(async (req, res) => {
 // Lee el snapshot de saldos_diarios que escribe el scheduler. Si el historial
 // no está completo (p. ej. transacciones anteriores al scheduler), se calcula
 // con la aggregation original y se rellenan los días que falten.
-r.get('/saldo-diario', ah(async (req, res) => {
-  const k = await clave('rep', req.uid, req.originalUrl);
-  const datos = await cachear(k, TTL, async () => {
-    const db = getDb();
-    const desde = req.query.desde ? new Date(req.query.desde) : null;
-    const { moneda_principal } = await preferencias(req.uid);
-
-    const snapshots = await db
-      .collection('saldos_diarios')
-      .find({ uid: req.uid, moneda: moneda_principal, ...(desde ? { fecha: { $gte: desde } } : {}) })
-      .sort({ fecha: 1 })
-      .toArray();
-
-    // ¿Los snapshots cubren todo el historial del usuario?
-    const primera = await db
-      .collection('transacciones')
-      .findOne({ uid: req.uid, tipo: { $in: ['ingreso', 'gasto'] } }, { sort: { fecha: 1 }, projection: { fecha: 1 } });
-    const inicioHistorial = desde && (!primera || desde > primera.fecha) ? desde : primera?.fecha || null;
-    const cubre = snapshots.length > 0 && (!inicioHistorial || snapshots[0].fecha <= inicioHistorial);
-
-    if (cubre) return serializar(snapshots.map((s) => ({ fecha: s.fecha, total: num(s.saldo_total) })));
-
-    // Respaldo/backfill: se calcula y se guarda solo lo que falta.
-    const calculado = await saldoDiarioCalculado(req.uid, { desde, zona: tz(req.query) });
-    await backfill(req.uid, calculado, moneda_principal);
-    return serializar(calculado);
-  });
-  res.json(datos);
-}));
+r.get('/saldo-diario', (_req, res) => {
+  res.set('X-Byls-History-Status', 'unavailable');
+  res.json([]); // UI informa la limitación; no inventar un histórico patrimonial.
+});
 
 // GET /api/reportes/categorias ?tipo=gasto|ingreso ?periodo= | desde/hasta ?limite=5
 //   -> categorías con mayor gasto (RF-22) y datos para el diagrama de pastel (RF-24)
@@ -159,19 +143,18 @@ r.get('/gastos-hormiga', ah(async (req, res) => {
   const k = await clave('rep', req.uid, req.originalUrl);
   const datos = await cachear(k, TTL, async () => {
     const pref = await preferencias(req.uid);
-    const umbral = Number(req.query.umbral ?? pref.umbral_gasto_hormiga);
+    const umbral = num(dec(req.query.umbral ?? pref.umbral_gasto_hormiga));
     const minimo = Number(req.query.frecuencia_minima ?? pref.frecuencia_hormiga_minima);
     const detalle = await getDb()
       .collection('transacciones')
       .aggregate([
         { $match: { uid: req.uid, tipo: 'gasto', ...filtroFecha(req.query) } },
-        { $match: { $expr: { $lte: ['$monto_base', { $toDecimal: umbral }] } } },
+        { $match: { $expr: { $lte: ['$monto_base', dec(umbral)] } } },
         {
           $group: {
             _id: { $ifNull: ['$categoria.nombre_categoria', '$descripcion'] },
             total: { $sum: '$monto_base' },
             veces: { $sum: 1 },
-            promedio: { $avg: '$monto_base' },
             ultimo: { $max: '$fecha' },
           },
         },
@@ -180,7 +163,8 @@ r.get('/gastos-hormiga', ah(async (req, res) => {
         { $project: { _id: 0, concepto: '$_id', total: 1, veces: 1, promedio: 1, ultimo: 1 } },
       ])
       .toArray();
-    const total = detalle.reduce((a, d) => a + num(d.total), 0);
+    const total = detalle.reduce((a, d) => M.serializar(M.sumar(a, num(d.total))), '0');
+    for (const d of detalle) d.promedio = dec(M.dividir(num(d.total), String(d.veces), 6));
     return serializar({ umbral, frecuencia_minima: minimo, moneda: pref.moneda_principal, total_acumulado: total, detalle });
   });
   res.json(datos);
@@ -190,6 +174,8 @@ r.get('/gastos-hormiga', ah(async (req, res) => {
 r.get('/evolucion-presupuestal', ah(async (req, res) => {
   const k = await clave('rep', req.uid, req.originalUrl);
   const datos = await cachear(k, TTL, async () => {
+    const presupuestos = await getDb().collection('presupuestos').find({ uid: req.uid }).toArray();
+    for (const p of presupuestos) await require('./presupuestos').evaluar(p);
     const filas = await getDb()
       .collection('presupuestos')
       .aggregate([

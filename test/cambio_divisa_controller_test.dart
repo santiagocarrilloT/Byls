@@ -29,10 +29,10 @@ void main() {
     await AlmacenLocal.guardar(ruta, query, datos);
   }
 
-  test('convertirDivisas llama al backend y descarta la caché afectada',
+  test('conversión masiva restringida no envía cambios ni altera la caché',
       () async {
     await sembrar('/cuentas', [
-      {'_id': 'c1', 'moneda': 'COP', 'saldo': 4000000},
+      {'_id': 'c1', 'moneda': 'COP', 'saldo': '4000000'},
     ]);
     await sembrar('/transacciones', [
       {'_id': 't1', 'moneda': 'COP'},
@@ -57,28 +57,25 @@ void main() {
       return {'ok': true, 'cuentas': 1};
     };
 
-    await CambiosDivisaController(
-      cantidadConversion: 0.00025,
-      tipoMoneda: 'USD',
-    ).convertirDivisas();
+    await expectLater(CambiosDivisaController(cantidadConversion: 0.00025, tipoMoneda: 'USD').convertirDivisas(), throwsA(isA<ApiException>().having((e) => e.status, 'status', 409)));
 
-    expect(rutaLlamada, '/cuentas/convertir-divisa');
-    expect(cuerpoLlamado, {'moneda': 'USD', 'tasa': 0.00025});
+    expect(rutaLlamada, isNull);
+    expect(cuerpoLlamado, isNull);
 
-    expect(await AlmacenLocal.leer('/cuentas', null), isNull);
+    expect(await AlmacenLocal.leer('/cuentas', null), isNotNull);
     expect(
-        await AlmacenLocal.leer('/transacciones', {'cuenta_id': 'c1'}), isNull);
+        await AlmacenLocal.leer('/transacciones', {'cuenta_id': 'c1'}), isNotNull);
     expect(
         await AlmacenLocal.leer('/transferencias', {'cuenta_origen_id': 'c1'}),
-        isNull);
-    expect(await AlmacenLocal.leer('/reportes/resumen', null), isNull);
-    expect(await AlmacenLocal.leer('/pagos-automaticos', null), isNull);
+        isNotNull);
+    expect(await AlmacenLocal.leer('/reportes/resumen', null), isNotNull);
+    expect(await AlmacenLocal.leer('/pagos-automaticos', null), isNotNull);
     expect(await AlmacenLocal.leer('/categorias', null), isNotNull);
   });
 
   test('si el backend falla, propaga el error y conserva la caché', () async {
     await sembrar('/cuentas', [
-      {'_id': 'c1', 'moneda': 'COP', 'saldo': 4000000},
+      {'_id': 'c1', 'moneda': 'COP', 'saldo': '4000000'},
     ]);
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async =>
         throw ApiException(502, 'No se pudo cambiar la divisa');

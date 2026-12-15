@@ -5,6 +5,12 @@ allprojects {
     }
 }
 
+// Flutter busca los APK en build/app/outputs/flutter-apk, fuera de android/.
+rootProject.layout.buildDirectory.set(file("../build"))
+subprojects {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir(project.name))
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.layout.buildDirectory
 }

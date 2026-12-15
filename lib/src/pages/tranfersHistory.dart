@@ -238,7 +238,7 @@ class _TranfersHistoryState extends State<TranfersHistory> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    '\$ ${futureTransferencias[index].cantidad.toString()}',
+                                    '\$ ${futureTransferencias[index].cantidadExacto}',
                                     style: const TextStyle(
                                         color:
                                             Color.fromARGB(255, 255, 255, 255),
@@ -379,7 +379,7 @@ class _TranfersHistoryState extends State<TranfersHistory> {
                       width: 2,
                     ),
                     Text(
-                      'Cantidad: ${futureTransferencias.cantidad}',
+                      'Cantidad: ${futureTransferencias.cantidadExacto}',
                       style: const TextStyle(
                         color: Color.fromARGB(255, 255, 255, 255),
                         fontSize: 14.5,

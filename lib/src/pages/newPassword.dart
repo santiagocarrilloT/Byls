@@ -4,9 +4,11 @@ import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
 
 class NewPassword extends StatefulWidget {
+  final String? permisoRecuperacion;
   //final String id;
   const NewPassword({
     super.key,
+    this.permisoRecuperacion,
     /*required this.id*/
   });
 
@@ -24,15 +26,19 @@ class _NewPassState extends State<NewPassword> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () {
-            GoRouter.of(context).pushReplacement('/app_entry', extra: 3);
+            if (widget.permisoRecuperacion != null) {
+              context.go('/signIn');
+            } else {
+              GoRouter.of(context).pushReplacement('/app_entry', extra: 3);
+            }
           },
         ),
         title: const Text('Cambiar Contraseña', style: TextStyle(color: Colors.white)),
       ),
-      body: const Stack(
+      body: Stack(
         children: [
-          Fondo(),
-          Contenido(),
+          const Fondo(),
+          Contenido(permisoRecuperacion: widget.permisoRecuperacion),
         ],
       ),
     );
@@ -40,7 +46,8 @@ class _NewPassState extends State<NewPassword> {
 }
 
 class Contenido extends StatefulWidget {
-  const Contenido({super.key});
+  final String? permisoRecuperacion;
+  const Contenido({super.key, this.permisoRecuperacion});
 
   @override
   State<Contenido> createState() => _ContenidoState();
@@ -49,17 +56,17 @@ class Contenido extends StatefulWidget {
 class _ContenidoState extends State<Contenido> {
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 23.0),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 23.0),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Logobyls(),
-          SizedBox(
+          const Logobyls(),
+          const SizedBox(
             height: 30,
           ),
-          Datos(),
+          Datos(permisoRecuperacion: widget.permisoRecuperacion),
         ],
       ),
     );
@@ -100,7 +107,8 @@ class Logobyls extends StatelessWidget {
 }
 
 class Datos extends StatefulWidget {
-  const Datos({super.key});
+  final String? permisoRecuperacion;
+  const Datos({super.key, this.permisoRecuperacion});
 
   @override
   State<Datos> createState() => _DatosState();
@@ -116,11 +124,18 @@ class _DatosState extends State<Datos> {
   String? messageError;
 
   @override
+  void dispose() {
+    passwordController.dispose();
+    confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Color(0xFF044454),
+        color: const Color(0xFF044454),
         borderRadius: BorderRadius.circular(15),
       ),
       child: Column(
@@ -215,6 +230,7 @@ class _DatosState extends State<Datos> {
             height: 8,
           ),
           Botones(
+            permisoRecuperacion: widget.permisoRecuperacion,
             passwordController: passwordController,
             confirmPasswordController: confirmPasswordController,
             onError: (String error) {
@@ -229,19 +245,30 @@ class _DatosState extends State<Datos> {
   }
 }
 
-class Botones extends StatelessWidget {
+class Botones extends StatefulWidget {
+  final String? permisoRecuperacion;
   final TextEditingController passwordController;
   final TextEditingController confirmPasswordController;
   final Function(String) onError;
 
   const Botones(
       {super.key,
+      this.permisoRecuperacion,
       required this.passwordController,
       required this.confirmPasswordController,
       required this.onError});
 
   @override
+  State<Botones> createState() => _BotonesState();
+}
+
+class _BotonesState extends State<Botones> {
+  bool enviando = false;
+  @override
   Widget build(BuildContext context) {
+    final passwordController = widget.passwordController;
+    final confirmPasswordController = widget.confirmPasswordController;
+    final onError = widget.onError;
     final authController = Provider.of<AuthController>(context);
     return Column(
       children: [
@@ -249,7 +276,7 @@ class Botones extends StatelessWidget {
           width: double.infinity,
           height: 50,
           child: ElevatedButton(
-            onPressed: () async {
+            onPressed: enviando ? null : () async {
               // Validar que los campos no estén vacíos
               if (passwordController.text.isEmpty ||
                   confirmPasswordController.text.isEmpty) {
@@ -265,10 +292,18 @@ class Botones extends StatelessWidget {
               }
 
               try {
-                //showValidateOTP(context);
-                await authController.updatePasswordCt(passwordController.text);
-                context.go('/app_entry');
+                setState(() => enviando = true);
+                if (widget.permisoRecuperacion != null) {
+                  await authController.restablecerPasswordCt(widget.permisoRecuperacion!,
+                      passwordController.text, confirmPasswordController.text);
+                } else {
+                  await authController.updatePasswordCt(passwordController.text);
+                }
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Contraseña actualizada. Vuelve a iniciar sesión.')));
+                context.go('/signIn');
               } catch (error) {
+                if (!context.mounted) return;
                 final String capturaError = error.toString();
 
                 if (capturaError.contains(
@@ -277,6 +312,8 @@ class Botones extends StatelessWidget {
                       'La nueva contraseña debe ser diferente a la anterior');
                 }
                 return onError(capturaError.replaceFirst('Exception: ', ''));
+              } finally {
+                if (mounted) setState(() => enviando = false);
               }
             },
             style: ButtonStyle(

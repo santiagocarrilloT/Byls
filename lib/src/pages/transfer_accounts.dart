@@ -1,9 +1,11 @@
+import 'package:byls_app/utils/envio_formulario.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/controllers/transferencia_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +18,7 @@ class TransferAccounts extends StatefulWidget {
 }
 
 class _TransferAccountsState extends State<TransferAccounts> {
+  final _envio = EnvioFormulario();
   final TransferenciaController transferenciaController =
       TransferenciaController();
   final CuentaController cuentaController = CuentaController();
@@ -26,7 +29,7 @@ class _TransferAccountsState extends State<TransferAccounts> {
 
   DateTime selectedDate = DateTime.now(); // Fecha seleccionada
 
-  double? saldoCuenta;
+  String? saldoCuenta;
   String? selectedCuentaIdOrigen;
   String? selectedCuentaIdDestino;
   String? selectedTipoDivisa;
@@ -42,7 +45,7 @@ class _TransferAccountsState extends State<TransferAccounts> {
     final cuentaSeleccionada = cuentas
         .firstWhere((cuenta) => cuenta.idCuenta == selectedCuentaIdOrigen);
     setState(() {
-      saldoCuenta = cuentaSeleccionada.saldo;
+      saldoCuenta = cuentaSeleccionada.saldoExacto;
     });
   }
 
@@ -106,7 +109,7 @@ class _TransferAccountsState extends State<TransferAccounts> {
 
             // Saldo de la cuenta de Origen
             Text(
-              saldoCuenta! <= 0
+              saldoCuenta == '0' || saldoCuenta!.startsWith('-')
                   ? 'Saldo Insuficiente'
                   : 'Saldo Máximo: \$ ${saldoCuenta ?? 0} $selectedTipoDivisa',
               style: const TextStyle(
@@ -165,12 +168,10 @@ class _TransferAccountsState extends State<TransferAccounts> {
             TextField(
               style: const TextStyle(color: Colors.white),
               controller: _cantidadController,
-              keyboardType: TextInputType.number,
-              inputFormatters: <TextInputFormatter>[
-                FilteringTextInputFormatter.digitsOnly,
-              ],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText: 'Cantidad $selectedTipoDivisa',
+                helperText: ImporteFormulario.ayuda,
                 labelStyle: const TextStyle(color: Colors.white),
                 prefixIcon: const Icon(Icons.attach_money, color: Color(0xFF00BFA5)),
                 // Borde cuando el campo está enfocado
@@ -315,7 +316,11 @@ class _TransferAccountsState extends State<TransferAccounts> {
                   );
                   return;
                 } else {
-                  final cantidad = double.parse(_cantidadController.text);
+                  final cantidad = ImporteFormulario.interpretarExacto(_cantidadController.text);
+                  if (cantidad == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Importe decimal inválido')));
+                    return;
+                  }
 
                   final cuentaOrigen = cuentas
                       .firstWhere(
@@ -327,45 +332,17 @@ class _TransferAccountsState extends State<TransferAccounts> {
                           cuenta.idCuenta == selectedCuentaIdDestino)
                       .idCuenta;
 
-                  // Saldo de la cuenta Origen seleccionada
-                  double saldoOrigen = (cuentas
-                          .firstWhere((element) =>
-                              element.idCuenta == selectedCuentaIdOrigen)
-                          .saldo)
-                      .toDouble();
-
-                  // Saldo de la cuenta Origen seleccionada
-                  double saldoDestino = (cuentas
-                          .firstWhere((element) =>
-                              element.idCuenta == selectedCuentaIdDestino)
-                          .saldo)
-                      .toDouble();
-
                   try {
                     if (cuentaOrigen != cuentaDestino &&
-                        cantidad > 0 &&
-                        saldoOrigen >= cantidad) {
-                      await transferenciaController.insertarTransferencia(
+                        Dinero.comparar(cantidad, '0') > 0 &&
+                        Dinero.comparar(cuentas.firstWhere((c) => c.idCuenta == selectedCuentaIdOrigen).saldoExacto, cantidad) >= 0) {
+                      if (!await _envio.guardar(() async { await transferenciaController.insertarTransferencia(
                         cuentaOrigen.toString(),
                         cuentaDestino.toString(),
                         cantidad,
                         _descripcionController.text,
-                        selectedDate,
-                      );
-
-                      //Aumentar el saldo de la cuenta destino
-                      cuentaController.actualizarSaldo(
-                          saldoDestino,
-                          cuentaDestino.toString(),
-                          double.parse(_cantidadController.text),
-                          true);
-
-                      //Disminuir el saldo de la cuenta origen
-                      cuentaController.actualizarSaldo(
-                          saldoOrigen,
-                          cuentaOrigen.toString(),
-                          double.parse(_cantidadController.text),
-                          false);
+                        selectedDate, idLocal: _envio.id); })) return;
+      if (!context.mounted) return;
 
                       // Mostrar mensaje de error al insertar una transferencia
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -390,6 +367,7 @@ class _TransferAccountsState extends State<TransferAccounts> {
 
                     context.go('/app_entry', extra: 2);
                   } catch (e) {
+                    if (!context.mounted) return;
                     // Mostrar mensaje de error al insertar una transferencia
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(

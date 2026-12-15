@@ -29,9 +29,10 @@ class SyncService {
   /// Escrituras esperando a llegar al backend.
   static final ValueNotifier<int> pendientes = ValueNotifier<int>(0);
 
-  /// Escrituras que el backend rechazó (4xx) y se descartaron de la cola.
+  /// Escrituras rechazadas (4xx) conservadas para revisión.
   /// La UI las muestra hasta que el usuario cierre el aviso.
   static final ValueNotifier<int> rechazadas = ValueNotifier<int>(0);
+  static final ValueNotifier<bool> colaIlegible = ValueNotifier<bool>(false);
 
   /// Hay una ronda de sincronización en curso.
   static final ValueNotifier<bool> sincronizando = ValueNotifier<bool>(false);
@@ -85,7 +86,7 @@ class SyncService {
     if (online.value && Sesion.activa) unawaited(sincronizar());
   }
 
-  /// Deja de escuchar (logout). La cola y la caché ya se borran aparte.
+  /// Deja de escuchar al cerrar sesión; la cola se conserva.
   ///
   /// También desregistra los ganchos en [ApiService] y vuelve `online` a
   /// `true`: desconocido = intentar la red. Así la próxima sesión no hereda
@@ -99,25 +100,26 @@ class SyncService {
     online.value = true;
     pendientes.value = 0;
     rechazadas.value = 0;
+    colaIlegible.value = false;
   }
 
   /// Cierra el aviso de cambios rechazados.
   static void descartarAvisoRechazadas() => rechazadas.value = 0;
 
-  /// Limpia todo lo local de [uid] y olvida su cola (cierre de sesión).
+  /// Limpia la caché de [uid], conservando su cola.
   static Future<void> cerrarSesionLocal(String uid) async {
-    await ColaSincronizacion.limpiar(uid);
-    await AlmacenLocal.limpiarTodo();
+    // La cola pertenece al usuario y debe sobrevivir al logout/reautenticación.
+    await AlmacenLocal.paraUsuario(uid, AlmacenLocal.limpiarTodo);
     pendientes.value = 0;
     await detener();
   }
 
   /// `true` cuando el banner debe ocupar espacio en la barra superior.
   static bool get hayAviso =>
-      !online.value || pendientes.value > 0 || rechazadas.value > 0;
+      !online.value || pendientes.value > 0 || rechazadas.value > 0 || colaIlegible.value;
 
   /// Reenvía la cola en orden. Los errores de red, 401 y 5xx conservan el
-  /// resto de la cola; los 4xx de validación descartan solo esa operación.
+  /// resto de la cola; los 4xx detienen el envío y conservan la operación.
   static Future<void> sincronizar() async {
     if (_enCurso) return;
     final usuario = Sesion.usuario;
@@ -135,6 +137,7 @@ class SyncService {
         if (Sesion.usuario?.id != usuario.id) break; // cambió la sesión
 
         final cola = await ColaSincronizacion.cargar(usuario.id);
+        if (Sesion.usuario?.id != usuario.id) break;
         pendientes.value = cola.length;
         if (cola.isEmpty) break;
 
@@ -147,34 +150,35 @@ class SyncService {
             cuerpo: operacion.metodo == 'DELETE' ? null : operacion.cuerpo,
           );
 
+          if (Sesion.usuario?.id != usuario.id) break;
           huboExito = true;
-          await ColaSincronizacion.eliminar(usuario.id, operacion.id);
 
           // El backend asignó el _id real: reescribir las operaciones que
           // todavía usen el id temporal (cuenta creada offline, etc.).
           final idReal = _idDeRespuesta(respuesta);
-          if (operacion.idLocal != null &&
-              idReal != null &&
-              idReal != operacion.idLocal) {
-            await ColaSincronizacion.reescribirIds(
-                usuario.id, {operacion.idLocal!: idReal});
-          }
+          final ids = <String, String>{
+            if (operacion.idLocal != null && idReal != null && idReal != operacion.idLocal)
+              operacion.idLocal!: idReal,
+          };
+          await ColaSincronizacion.confirmar(usuario.id, operacion.id, ids);
 
           pendientes.value =
               (await ColaSincronizacion.cargar(usuario.id)).length;
         } on ApiException catch (e) {
+          if (Sesion.usuario?.id != usuario.id) break;
           if (e.status == 401 || e.status >= 500) {
             await ColaSincronizacion.incrementarIntentos(
                 usuario.id, operacion.id);
             break;
           }
-          debugPrint(
-              'Cola offline: se descarta ${operacion.metodo} ${operacion.ruta} (${e.status} ${e.mensaje})');
-          await ColaSincronizacion.eliminar(usuario.id, operacion.id);
-          rechazadas.value++;
+          // Un rechazo requiere revisión, no destruir la intención financiera.
+          await ColaSincronizacion.incrementarIntentos(usuario.id, operacion.id);
+          rechazadas.value = 1;
           pendientes.value =
               (await ColaSincronizacion.cargar(usuario.id)).length;
+          break;
         } catch (e) {
+          if (Sesion.usuario?.id != usuario.id) break;
           // Red caída a mitad de la ronda: conservar y reintentar más tarde.
           debugPrint('Cola offline: sin red al reenviar (${e.runtimeType})');
           await ColaSincronizacion.incrementarIntentos(
@@ -185,7 +189,12 @@ class SyncService {
 
       // Se refresca con el spinner aún visible: al terminar, la caché ya tiene
       // los ids y saldos reales del servidor.
-      if (huboExito) await _refrescarCache();
+      if (huboExito && Sesion.usuario?.id == usuario.id) await _refrescarCache();
+    } catch (_) {
+      if (Sesion.usuario?.id == usuario.id) {
+        colaIlegible.value = true;
+        rechazadas.value = 1;
+      }
     } finally {
       _enCurso = false;
       sincronizando.value = false;
@@ -196,12 +205,19 @@ class SyncService {
   // Interno
   // ---------------------------------------------------------------------------
 
-  static Future<void> _encolar(OperacionPendiente operacion) async {
+  static Future<bool> _encolar(OperacionPendiente operacion) async {
     final usuario = Sesion.usuario;
     if (usuario == null) throw StateError('No hay sesión para encolar');
-    await ColaSincronizacion.encolar(operacion);
-    pendientes.value = (await ColaSincronizacion.cargar(usuario.id)).length;
+    final nueva = await ColaSincronizacion.encolar(operacion);
+    try {
+      pendientes.value = (await ColaSincronizacion.cargar(usuario.id)).length;
+      colaIlegible.value = false;
+    } catch (_) {
+      colaIlegible.value = true;
+      rechazadas.value = 1;
+    }
     if (online.value) unawaited(sincronizar());
+    return nueva;
   }
 
   static Future<void> _refrescarPendientes() async {
@@ -210,13 +226,21 @@ class SyncService {
       pendientes.value = 0;
       return;
     }
-    pendientes.value = (await ColaSincronizacion.cargar(usuario.id)).length;
+    try {
+      pendientes.value = (await ColaSincronizacion.cargar(usuario.id)).length;
+      colaIlegible.value = false;
+    } catch (_) {
+      colaIlegible.value = true;
+      rechazadas.value = 1;
+    }
   }
 
   /// Vuelve a pedir al backend las consultas cacheadas de las rutas que la
   /// cola pudo dejar desactualizadas (ids temporales, saldos optimistas).
   static Future<void> _refrescarCache() async {
+    final propietario = Sesion.usuario?.id;
     for (final clave in await AlmacenLocal.claves()) {
+      if (Sesion.usuario?.id != propietario) break;
       final ubicacion = AlmacenLocal.descomponer(clave);
       if (!_esRefrescable(ubicacion.ruta)) continue;
       try {

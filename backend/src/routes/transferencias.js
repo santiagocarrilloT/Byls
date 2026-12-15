@@ -1,8 +1,9 @@
+const M = require('../money');
 const express = require('express');
 const { ObjectId } = require('mongodb');
 const { getDb } = require('../db');
-const { HttpError, dec, num, oid, fecha, serializar, filtroFecha, ah } = require('../utils');
-const { enTransaccion, cuentaDelUsuario, montoBase, moverSaldo, tasaCambio } = require('../movimientos');
+const { HttpError, dec, num, positivo, tasa: tasaDecimal, oid, fecha, serializar, filtroFecha, ah } = require('../utils');
+const { enTransaccion, cuentaDelUsuario, montoBase, moverSaldo, tasaCambio, convertirMoneda } = require('../movimientos');
 const { invalidar } = require('../cache');
 
 const r = express.Router();
@@ -34,8 +35,7 @@ r.get('/:id', ah(async (req, res) => {
 // Crea la transferencia + 2 transacciones enlazadas (salida/entrada) en una sola sesión.
 r.post('/', ah(async (req, res) => {
   const b = req.body;
-  const montoOrigen = Number(b.monto_origen ?? b.monto);
-  if (!(montoOrigen > 0)) throw new HttpError(400, 'monto debe ser mayor que 0');
+  const montoOrigen = positivo(b.monto_origen ?? b.monto);
   if (b.cuenta_origen_id === b.cuenta_destino_id) throw new HttpError(400, 'La cuenta de origen y destino deben ser distintas');
 
   const resultado = await enTransaccion(async (session) => {
@@ -51,16 +51,18 @@ r.post('/', ah(async (req, res) => {
     let tasa = null;
     let montoDestino = montoOrigen;
     if (b.monto_destino !== undefined) {
-      montoDestino = Number(b.monto_destino);
-      tasa = montoDestino / montoOrigen;
+      montoDestino = positivo(b.monto_destino);
+      tasa = M.serializar(M.dividir(montoDestino, montoOrigen, 18));
     } else if (b.tasa !== undefined) {
-      tasa = Number(b.tasa);
-      montoDestino = montoOrigen * tasa;
+      tasa = tasaDecimal(b.tasa);
+      montoDestino = M.serializar(M.convertirDirecta(montoOrigen, tasa));
     } else if (origen.moneda !== destino.moneda) {
-      tasa = await tasaCambio(origen.moneda, destino.moneda, session);
-      if (tasa === null) throw new HttpError(422, `No hay tasa ${origen.moneda}->${destino.moneda}; envía "tasa" o "monto_destino"`);
-      montoDestino = montoOrigen * tasa;
+      const cotizada = await convertirMoneda(montoOrigen, origen.moneda, destino.moneda, session);
+      tasa = cotizada.tasa;
+      montoDestino = cotizada.monto;
     }
+    if (origen.moneda === destino.moneda && M.comparar(montoDestino, montoOrigen) !== 0) throw new HttpError(400, 'Importes inconsistentes en la misma moneda');
+    if (b.monto_destino !== undefined && b.tasa !== undefined && M.comparar(M.convertirDirecta(montoOrigen, tasaDecimal(b.tasa)), montoDestino) !== 0) throw new HttpError(400, 'Tasa e importe destino inconsistentes');
 
     const ahora = new Date();
     const f = fecha(b.fecha);
@@ -88,7 +90,7 @@ r.post('/', ah(async (req, res) => {
       moneda_origen: origen.moneda,
       monto_destino: dec(montoDestino),
       moneda_destino: destino.moneda,
-      tasa_aplicada: tasa === null ? null : dec(tasa),
+      tasa_aplicada: tasa === null ? null : M.aDecimal128Tasa(tasa),
       descripcion,
       fecha: f,
       transaccion_salida_id: salidaId,
@@ -96,7 +98,7 @@ r.post('/', ah(async (req, res) => {
       id_local: b.id_local ? String(b.id_local) : null,
     };
     await col().insertOne(transferencia, { session });
-    await moverSaldo(origen._id, -montoOrigen, session);
+    await moverSaldo(origen._id, M.negar(montoOrigen), session);
     await moverSaldo(destino._id, montoDestino, session);
     return { doc: transferencia, repetida: false };
   });
@@ -110,7 +112,7 @@ r.delete('/:id', ah(async (req, res) => {
     const t = await col().findOne({ _id: oid(req.params.id), uid: req.uid }, { session });
     if (!t) throw new HttpError(404, 'Transferencia no encontrada');
     await moverSaldo(t.cuenta_origen_id, num(t.monto_origen), session);
-    await moverSaldo(t.cuenta_destino_id, -num(t.monto_destino), session);
+    await moverSaldo(t.cuenta_destino_id, M.negar(num(t.monto_destino)), session);
     await getDb().collection('transacciones').deleteMany({ _id: { $in: [t.transaccion_salida_id, t.transaccion_entrada_id] } }, { session });
     await col().deleteOne({ _id: t._id }, { session });
   });

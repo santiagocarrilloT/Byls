@@ -1,3 +1,6 @@
+import 'package:byls_app/utils/envio_formulario.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/controllers/ingresos_controller.dart';
@@ -6,7 +9,6 @@ import 'package:byls_app/models/cuenta_model.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:byls_app/models/categorias.dart'; // Importamos las categorías predeterminadas
 
@@ -17,6 +19,7 @@ class Transaccion extends StatefulWidget {
 }
 
 class _TransaccionState extends State<Transaccion> {
+  final _envio = EnvioFormulario();
   List<CuentaModel> cuentas = [];
   bool isGastosSelected = true; // Alternar entre Gastos e Ingresos
   String? selectedCategory; // Categoría seleccionada
@@ -45,6 +48,7 @@ class _TransaccionState extends State<Transaccion> {
     final authService = Provider.of<AuthController>(context, listen: false);
     final userId = authService.currentUser?.id;
     final cuentasUsuario = await CuentaModel.getCuentas(userId!);
+      if (!mounted) return;
     setState(() {
       cuentas = cuentasUsuario;
       if (cuentas.isNotEmpty) {
@@ -61,6 +65,7 @@ class _TransaccionState extends State<Transaccion> {
 
       if (uid != null) {
         final categorias = await CategoriasusuarioModel.getCategorias(uid);
+      if (!mounted) return;
 
         setState(() {
           categoriasGastoUsuario = categorias
@@ -75,6 +80,7 @@ class _TransaccionState extends State<Transaccion> {
         throw Exception('El UID del usuario es nulo.');
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error al cargar las categorías: $e')),
       );
@@ -159,7 +165,7 @@ class _TransaccionState extends State<Transaccion> {
                   'idCuenta': selectedCuentaId.toString(),
                   'descripcion': _descripcionController.text,
                   'categoria': selectedCategory,
-                  'cantidad': double.parse(_cantidadController.text),
+                  'cantidad': ImporteFormulario.interpretarExacto(_cantidadController.text)!,
                   'tipoTransaccion': isGastosSelected ? 'Gasto' : 'Ingreso',
                   'fecha': selectedDate,
                 };
@@ -192,12 +198,10 @@ class _TransaccionState extends State<Transaccion> {
                     TextField(
                       style: const TextStyle(color: Colors.white),
                       controller: _cantidadController,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: <TextInputFormatter>[
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
                         labelText: 'Valor',
+                        helperText: ImporteFormulario.ayuda,
                         labelStyle: const TextStyle(color: Colors.white),
                         prefixIcon: const Icon(Icons.attach_money,
                             color: Color(0xFF00BFA5)),
@@ -486,13 +490,10 @@ class _TransaccionState extends State<Transaccion> {
                             aviso('Selecciona una cuenta', Colors.orange);
                             return;
                           }
-                          final monto = double.tryParse(_cantidadController.text
-                              .trim()
-                              .replaceAll('.', '')
-                              .replaceAll(',', '.'));
-                          if (monto == null || monto <= 0) {
+                          final monto = ImporteFormulario.interpretarExacto(_cantidadController.text);
+                          if (monto == null || Dinero.comparar(monto, '0') <= 0) {
                             aviso(
-                                'Escribe el monto solo con números (ej. 100000)',
+                                ImporteFormulario.ayuda,
                                 Colors.orange);
                             return;
                           }
@@ -503,13 +504,14 @@ class _TransaccionState extends State<Transaccion> {
 
                           try {
                             // El backend guarda el movimiento y actualiza el saldo de la cuenta
-                            await ingresosController.insertarTransaccion(
+                            if (!await _envio.guardar(() async { await ingresosController.insertarTransaccion(
                                 cuentaSel.first.idCuenta,
                                 _descripcionController.text,
                                 selectedCategory!,
                                 monto,
                                 isGastosSelected ? 'Gasto' : 'Ingreso',
-                                selectedDate);
+                                selectedDate, idLocal: _envio.id); })) return;
+      if (!context.mounted) return;
 
                             aviso(isGastosSelected ? 'Gasto guardado' : 'Ingreso guardado',
                                 Colors.green);

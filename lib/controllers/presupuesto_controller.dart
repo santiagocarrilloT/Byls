@@ -19,15 +19,33 @@ class PresupuestoController {
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 
-  Future<PresupuestoModel> crear(PresupuestoModel presupuesto) async {
-    final datos = await ApiService.post('/presupuestos', presupuesto.toMap());
+  Future<PresupuestoModel> crear(PresupuestoModel presupuesto, {String? idLocal}) async {
+    final datos = await ApiService.post('/presupuestos', {...presupuesto.toMap(), if (idLocal != null) 'id_local': idLocal});
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 
   Future<PresupuestoModel> actualizar(
-      String id, PresupuestoModel presupuesto) async {
-    final datos =
-        await ApiService.put('/presupuestos/$id', presupuesto.toMap());
+      String id, PresupuestoModel presupuesto,
+      {PresupuestoModel? original}) async {
+    final cuerpo = presupuesto.toMap();
+    if (original != null) {
+      if (presupuesto.ingresoPeriodoExacto == original.ingresoPeriodoExacto) {
+        cuerpo.remove('ingreso_periodo');
+      }
+      if (presupuesto.moneda == original.moneda) cuerpo.remove('moneda');
+      var mismasCategorias =
+          presupuesto.categorias.length == original.categorias.length;
+      for (var i = 0;
+          mismasCategorias && i < presupuesto.categorias.length;
+          i++) {
+        final actual = presupuesto.categorias[i];
+        final previa = original.categorias[i];
+        mismasCategorias = actual.categoriaId == previa.categoriaId &&
+            actual.limiteExacto == previa.limiteExacto;
+      }
+      if (mismasCategorias) cuerpo.remove('categorias');
+    }
+    final datos = await ApiService.put('/presupuestos/$id', cuerpo);
     return PresupuestoModel.fromMap(datos as Map<String, dynamic>);
   }
 

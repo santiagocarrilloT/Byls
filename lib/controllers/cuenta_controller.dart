@@ -1,8 +1,9 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 
 class CuentaController {
   Future<void> createCuenta(
-    double saldo,
+    Object saldo,
     String nombre,
     String iconoCategoria,
     String tipoMoneda, {
@@ -11,7 +12,7 @@ class CuentaController {
   }) async {
     await ApiService.post('/cuentas', {
       'nombre_cuenta': nombre,
-      'saldo_inicial': saldo,
+      'saldo_inicial': Dinero.texto(saldo),
       'moneda': tipoMoneda,
       'icono_cuenta': iconoCategoria,
       'tipo_cuenta': tipoCuenta,
@@ -19,17 +20,18 @@ class CuentaController {
     });
   }
 
+  /// null omite el campo financiero: conserva el valor actual del servidor.
   Future<void> updateCuenta(
-    double saldo,
+    Object? saldo,
     String nombre,
     String iconoCategoria,
-    String tipoMoneda,
+    String? tipoMoneda,
     String idCuenta,
   ) async {
     await ApiService.put('/cuentas/$idCuenta', {
-      'saldo': saldo,
+      if (saldo != null) 'saldo': Dinero.texto(saldo),
       'nombre_cuenta': nombre,
-      'moneda': tipoMoneda,
+      if (tipoMoneda != null) 'moneda': tipoMoneda,
       'icono_cuenta': iconoCategoria,
     });
   }
@@ -48,27 +50,27 @@ class CuentaController {
   // ---------------------------------------------------------------------------
   @Deprecated('El backend actualiza el saldo. Se puede borrar la llamada.')
   Future<void> actualizarSaldo(
-    double saldo,
+    Object saldo,
     String idCuenta,
-    double montoTransaccion,
+    Object montoTransaccion,
     bool tipoTransaccion,
   ) async {}
 
   @Deprecated('El backend actualiza el saldo. Se puede borrar la llamada.')
   Future<void> actualizarSaldoMonto(
-    double saldo,
+    Object saldo,
     String idCuenta,
-    double montoTransaccionAnterior,
-    double montoTransaccionNueva,
+    Object montoTransaccionAnterior,
+    Object montoTransaccionNueva,
     bool tipoTransaccion,
   ) async {}
 
   @Deprecated('El backend actualiza el saldo. Se puede borrar la llamada.')
   Future<void> actualizarSaldoTipoTransaccion(
-    double saldo,
+    Object saldo,
     String idCuenta,
-    double montoTransaccionAnterior,
-    double montoTransaccionNueva,
+    Object montoTransaccionAnterior,
+    Object montoTransaccionNueva,
     bool tipoTransaccion,
   ) async {}
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,10 +15,13 @@ import 'package:byls_app/services/sesion.dart';
 /// teléfono nunca comparten caché. Al cerrar sesión se borra con
 /// [limpiarTodo].
 class AlmacenLocal {
-  static const String _prefijo = 'byls_cache';
+  static final Object _duenoZona = Object();
+  static Future<T> paraUsuario<T>(String uid, Future<T> Function() accion) =>
+      runZoned(accion, zoneValues: {_duenoZona: uid});
+  static const String _prefijo = 'byls_cache_decimal_v1';
 
   /// Usuario dueño de la caché actual. Sin sesión no se cachea nada.
-  static String get _uid => Sesion.usuario?.id ?? 'anon';
+  static String get _uid => Zone.current[_duenoZona] as String? ?? Sesion.usuario?.id ?? 'anon';
 
   static String _claveDe(String uid, String ruta, Map<String, dynamic>? query) {
     final limpio = <String, String>{};
@@ -40,20 +44,22 @@ class AlmacenLocal {
   static Future<void> guardar(
       String ruta, Map<String, dynamic>? query, dynamic datos) async {
     if (!Sesion.activa) return;
+    final uid = _uid;
     final prefs = await SharedPreferences.getInstance();
     final entrada = jsonEncode({
       'ts': DateTime.now().millisecondsSinceEpoch,
       'datos': datos,
     });
-    await prefs.setString(_claveDe(_uid, ruta, query), entrada);
+    await prefs.setString(_claveDe(uid, ruta, query), entrada);
   }
 
   /// Devuelve la entrada guardada o `null` si no existe / está corrupta.
   static Future<({int ts, dynamic datos})?> leer(
       String ruta, Map<String, dynamic>? query) async {
     if (!Sesion.activa) return null;
+    final uid = _uid;
     final prefs = await SharedPreferences.getInstance();
-    return _leerClave(prefs, _claveDe(_uid, ruta, query));
+    return _leerClave(prefs, _claveDe(uid, ruta, query));
   }
 
   static ({int ts, dynamic datos})? _leerClave(
@@ -144,7 +150,7 @@ class AlmacenLocal {
     final prefs = await SharedPreferences.getInstance();
     final prefijo = _prefijoActual;
     for (final clave
-        in prefs.getKeys().where((k) => k.startsWith(prefijo)).toList()) {
+        in prefs.getKeys().where((k) => k.startsWith(prefijo) || k.startsWith('byls_cache_${_uid}_')).toList()) {
       await prefs.remove(clave);
     }
   }

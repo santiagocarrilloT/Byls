@@ -6,6 +6,9 @@ import 'package:byls_app/services/sesion.dart';
 // Antes usaba Supabase Auth; ahora los usuarios viven en MongoDB (colección
 // "usuarios") y el backend entrega un token JWT.
 class AuthController {
+  static const String recuperacionNoDisponible =
+      'La recuperación de contraseña solo está disponible en una demostración local aislada habilitada.';
+
   Future<void> signInCt(String email, String password) async {
     final r = await ApiService.post(
         '/auth/login', {'email': email.trim(), 'password': password});
@@ -27,29 +30,31 @@ class AuthController {
     await Sesion.cerrar();
   }
 
-  // Genera un código de recuperación de 6 dígitos. Como no hay servicio de
-  // correo, el código aparece en la consola del backend (terminal de npm run dev).
   Future<void> resetPasswordCt(String email) async {
     await ApiService.post('/auth/recuperar', {'email': email.trim()});
   }
 
-  // Verifica el código y deja la sesión iniciada para poder cambiar la contraseña.
-  Future<bool> verifyOTPandChangePassword(String otp, String email) async {
-    try {
-      final r = await ApiService.post('/auth/verificar-codigo',
-          {'email': email.trim(), 'codigo': otp.trim()});
-      await Sesion.guardar(r['token'], r['usuario']);
-      await SyncService.iniciar();
-      return true;
-    } on ApiException catch (e) {
-      if (e.status == 400) return false;
-      rethrow;
+  // El permiso es opaco y solo sirve para restablecer, nunca se guarda como sesión.
+  Future<String> verifyOTPandChangePassword(String otp, String email) async {
+    final r = await ApiService.post('/auth/verificar-codigo',
+        {'email': email.trim(), 'codigo': otp});
+    final permiso = r is Map ? r['permiso'] : null;
+    if (permiso is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(permiso)) {
+      throw ApiException(400, 'Respuesta de recuperación inválida');
     }
+    return permiso;
+  }
+
+  Future<void> restablecerPasswordCt(String permiso, String nueva, String confirmacion) async {
+    await ApiService.post('/auth/restablecer-password',
+        {'permiso': permiso, 'nueva': nueva, 'confirmacion': confirmacion});
+    await signOutCt();
   }
 
   Future<void> updatePasswordCt(String newPassword) async {
     if (!Sesion.activa) throw Exception('No hay una sesión activa');
     await ApiService.post('/auth/cambiar-password', {'nueva': newPassword});
+    await signOutCt();
   }
 
   UsuarioSesion? get currentUser => Sesion.usuario;

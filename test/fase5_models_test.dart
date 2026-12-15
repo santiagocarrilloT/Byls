@@ -18,23 +18,23 @@ void main() {
       'periodo_inicio': '2026-01-01T00:00:00.000Z',
       'periodo_fin': '2026-01-31T00:00:00.000Z',
       'moneda': 'COP',
-      'ingreso_periodo': 3000000,
-      'disponible_para_gastar': 2100000,
+      'ingreso_periodo': '3000000',
+      'disponible_para_gastar': '2100000',
       'gastado_periodo_anterior': 950000,
       'tendencia': 'mejora',
       'categorias': [
         {
           'categoria_id': '665f00000000000000000002',
           'nombre_categoria': 'Alimentación',
-          'limite': 500000,
-          'gastado': 620000,
+          'limite': '500000',
+          'gastado': '620000',
           'estado': 'excedido',
         },
         {
           'categoria_id': '665f00000000000000000003',
           'nombre_categoria': 'Transporte',
-          'limite': 200000,
-          'gastado': 160000,
+          'limite': '200000',
+          'gastado': '160000',
           'estado': 'al_limite',
         },
       ],
@@ -60,8 +60,8 @@ void main() {
       final cuerpo = p.toMap();
       expect(cuerpo['tipo_periodo'], 'mensual');
       expect(cuerpo['categorias'], [
-        {'categoria_id': '665f00000000000000000002', 'limite': 500000.0},
-        {'categoria_id': '665f00000000000000000003', 'limite': 200000.0},
+        {'categoria_id': '665f00000000000000000002', 'limite': '500000'},
+        {'categoria_id': '665f00000000000000000003', 'limite': '200000'},
       ]);
     });
   });
@@ -71,7 +71,7 @@ void main() {
       // GET /preferencias sin guardar responde estos valores.
       final prefs = PreferenciaModel.fromMap({
         'moneda_principal': 'COP',
-        'umbral_gasto_hormiga': 20000,
+        'umbral_gasto_hormiga': '20000',
         'frecuencia_hormiga_minima': 3,
         'porcentaje_alerta_presupuesto': 80,
       });
@@ -86,7 +86,7 @@ void main() {
       final t = IncomeModel.fromMap({
         '_id': 't1',
         'cuenta_id': 'c1',
-        'monto': 45000,
+        'monto': '45000',
         'tipo': 'gasto',
         'fecha': '2026-01-05T00:00:00.000Z',
         'descripcion': 'Bus',

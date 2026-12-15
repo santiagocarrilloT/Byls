@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/totalCuentas_model.dart';
@@ -105,6 +106,7 @@ class _ReportsUserState extends State<ReportsUser> {
     try {
       final datos = await ApiService.get('/reportes/resumen',
           query: {'periodo': periodo});
+      if (!mounted) return;
       setState(() {
         resumen = ResumenReporte.fromMap(datos as Map<String, dynamic>);
       });
@@ -134,6 +136,7 @@ class _ReportsUserState extends State<ReportsUser> {
     try {
       final datos = await ApiService.get('/reportes/por-cuenta',
           query: {'periodo': periodo});
+      if (!mounted) return;
       setState(() {
         cuentasReporte = (datos as List<dynamic>)
             .map((d) => CuentaReporte.fromMap(d as Map<String, dynamic>))
@@ -306,7 +309,7 @@ class _ReportsUserState extends State<ReportsUser> {
                                       child: Text(
                                         resumen == null
                                             ? '-'
-                                            : '\$${resumen!.ingresos.toStringAsFixed(2)} $monedaBase',
+                                            : '\$${resumen!.ingresosExacto} $monedaBase',
                                         style: const TextStyle(
                                             color: Colors.green),
                                       ),
@@ -317,7 +320,7 @@ class _ReportsUserState extends State<ReportsUser> {
                                       child: Text(
                                         resumen == null
                                             ? '-'
-                                            : '\$-${resumen!.gastos.toStringAsFixed(2)} $monedaBase',
+                                            : '\$-${resumen!.gastosExacto} $monedaBase',
                                         style:
                                             const TextStyle(color: Colors.red),
                                       ),
@@ -328,7 +331,7 @@ class _ReportsUserState extends State<ReportsUser> {
                                       child: Text(
                                         resumen == null
                                             ? '-'
-                                            : '\$${resumen!.balance.toStringAsFixed(2)} $monedaBase',
+                                            : '\$${resumen!.balanceExacto} $monedaBase',
                                         style: (resumen?.balance ?? 0) >= 0
                                             ? const TextStyle(
                                                 color: Colors.green)
@@ -561,6 +564,7 @@ class _ReportsUserState extends State<ReportsUser> {
 
   //Función para construir la gráfica de líneas
   Widget _buildLineChart(List<DateTime> fechas, List<double> saldoCuentas) {
+    if (fechas.isEmpty) return const Center(child: Text('Histórico patrimonial no verificable; consulta el resumen de movimientos.', style: TextStyle(color: Colors.white)));
     int ind = -1;
     return LineChart(
       LineChartData(
@@ -773,7 +777,6 @@ class _ReportsUserState extends State<ReportsUser> {
   // Pastel real por cuenta: una sección por cuenta con sus gastos del periodo.
   // Los montos están en la moneda principal (monto_base) y se etiquetan con moneda_base.
   Widget _buildPorCuenta() {
-    final formato = NumberFormat.decimalPattern('es');
     final conGastos = cuentasReporte.where((c) => c.gastos > 0).toList();
     if (conGastos.isEmpty) {
       return const Center(
@@ -841,7 +844,7 @@ class _ReportsUserState extends State<ReportsUser> {
                       ),
                     ),
                     Text(
-                      '${formato.format(c.gastos)} ${c.monedaBase}',
+                      '${c.gastosExacto} ${c.monedaBase}',
                       style: const TextStyle(
                         color: Colors.white70,
                         fontSize: 12,
@@ -1013,24 +1016,26 @@ class _ReportsUserState extends State<ReportsUser> {
 /// Respuesta de GET /reportes/resumen: totales del periodo ya calculados en
 /// el backend, en la moneda principal (monto_base).
 class ResumenReporte {
-  final double ingresos;
-  final double gastos;
-  final double balance;
+  final String ingresosExacto;
+  double get ingresos => Dinero.visual(ingresosExacto);
+  final String gastosExacto;
+  double get gastos => Dinero.visual(gastosExacto);
+  final String balanceExacto;
+  double get balance => Dinero.visual(balanceExacto);
   final int cantidad;
 
   ResumenReporte({
-    required this.ingresos,
-    required this.gastos,
-    required this.balance,
+    required Object ingresos,
+    required Object gastos,
+    required Object balance,
     required this.cantidad,
-  });
+  }) : ingresosExacto = Dinero.lectura(ingresos), gastosExacto = Dinero.lectura(gastos), balanceExacto = Dinero.lectura(balance);
 
   factory ResumenReporte.fromMap(Map<String, dynamic> map) {
-    double n(String clave) => (map[clave] as num?)?.toDouble() ?? 0;
     return ResumenReporte(
-      ingresos: n('ingresos'),
-      gastos: n('gastos'),
-      balance: n('balance'),
+      ingresos: map['ingresos'],
+      gastos: map['gastos'],
+      balance: map['balance'],
       cantidad: (map['cantidad'] as num?)?.toInt() ?? 0,
     );
   }
@@ -1043,33 +1048,36 @@ class CuentaReporte {
   final String nombre;
   final String moneda;
   final String monedaBase;
-  final double ingresos;
-  final double gastos;
-  final double balance;
-  final double saldo;
+  final String ingresosExacto;
+  double get ingresos => Dinero.visual(ingresosExacto);
+  final String gastosExacto;
+  double get gastos => Dinero.visual(gastosExacto);
+  final String balanceExacto;
+  double get balance => Dinero.visual(balanceExacto);
+  final String saldoExacto;
+  double get saldo => Dinero.visual(saldoExacto);
 
   CuentaReporte({
     required this.cuentaId,
     required this.nombre,
     required this.moneda,
     required this.monedaBase,
-    required this.ingresos,
-    required this.gastos,
-    required this.balance,
-    required this.saldo,
-  });
+    required Object ingresos,
+    required Object gastos,
+    required Object balance,
+    required Object saldo,
+  }) : ingresosExacto = Dinero.lectura(ingresos), gastosExacto = Dinero.lectura(gastos), balanceExacto = Dinero.lectura(balance), saldoExacto = Dinero.lectura(saldo);
 
   factory CuentaReporte.fromMap(Map<String, dynamic> map) {
-    double n(String clave) => (map[clave] as num?)?.toDouble() ?? 0;
     return CuentaReporte(
       cuentaId: map['cuenta_id']?.toString() ?? '',
       nombre: map['nombre_cuenta']?.toString() ?? 'Cuenta',
       moneda: map['moneda']?.toString() ?? '',
       monedaBase: map['moneda_base']?.toString() ?? '',
-      ingresos: n('ingresos'),
-      gastos: n('gastos'),
-      balance: n('balance'),
-      saldo: n('saldo'),
+      ingresos: map['ingresos'],
+      gastos: map['gastos'],
+      balance: map['balance'],
+      saldo: map['saldo'],
     );
   }
 }

@@ -2,7 +2,7 @@
 const express = require('express');
 const { Int32 } = require('mongodb');
 const { getDb } = require('../db');
-const { HttpError, dec, oid, fecha, moneda, serializar, ah } = require('../utils');
+const { HttpError, dec, positivo, decTasa, oid, moneda, serializar, ah } = require('../utils');
 const { preferencias } = require('../movimientos');
 const { cachear, clave, invalidar } = require('../cache');
 
@@ -54,10 +54,12 @@ prefs.put('/', ah(async (req, res) => {
     if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${campo} debe ser un entero entre ${min} y ${max}`);
     return new Int32(n);
   };
+  if (b.moneda_principal !== undefined && moneda(b.moneda_principal) !== actual.moneda_principal) throw new HttpError(409, 'La moneda contable permanece fija para conservar el histórico');
+  const guardada = await getDb().collection('preferencias_usuario').findOne({ uid: req.uid });
   const doc = {
     uid: req.uid,
     moneda_principal: moneda(b.moneda_principal ?? actual.moneda_principal),
-    umbral_gasto_hormiga: dec(b.umbral_gasto_hormiga ?? actual.umbral_gasto_hormiga),
+    umbral_gasto_hormiga: b.umbral_gasto_hormiga !== undefined ? dec(positivo(b.umbral_gasto_hormiga)) : (guardada?.umbral_gasto_hormiga ?? dec('20000')),
     frecuencia_hormiga_minima: entero(b.frecuencia_hormiga_minima ?? actual.frecuencia_hormiga_minima, 'frecuencia_hormiga_minima', 1, 1000),
     porcentaje_alerta_presupuesto: entero(b.porcentaje_alerta_presupuesto ?? actual.porcentaje_alerta_presupuesto, 'porcentaje_alerta_presupuesto', 1, 100),
     actualizado_en: new Date(),
@@ -68,7 +70,7 @@ prefs.put('/', ah(async (req, res) => {
   res.json(serializar(doc));
 }));
 
-// ---------------- tasas_cambio (pública para todos los usuarios) ----------------
+// ---------------- tasas_cambio (compartidas; solo lectura para usuarios) ----------------
 const tasas = express.Router();
 const tc = () => getDb().collection('tasas_cambio');
 const TTL_TASAS = 60 * 60; // RF-28: tasas de cambio 1 h
@@ -88,27 +90,34 @@ async function consultarFrankfurter(origen, destino) {
   try {
     const r = await fetch(url, { signal: control.signal });
     if (!r.ok) throw new HttpError(502, `La API de tasas respondió ${r.status}`);
-    const json = await r.json();
+    const json = require('../tasa_json').leerTasaJSON(await r.text());
     // Frankfurter devuelve { date, base, quote, rate }; en error, { message }.
-    const tasa = Number(json.rate);
-    if (!Number.isFinite(tasa) || tasa <= 0) {
+    const tasa = json?.rate;
+    if (typeof tasa !== 'string') {
       throw new HttpError(502, `La API no devolvió una tasa válida para ${origen}->${destino}`);
     }
-    return tasa;
+    const fechaTasa = typeof json.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(json.date)
+      ? new Date(`${json.date}T00:00:00.000Z`)
+      : new Date(NaN);
+    if (json.base !== origen || json.quote !== destino ||
+        !Number.isFinite(fechaTasa.getTime()) || fechaTasa.toISOString().slice(0, 10) !== json.date) {
+      throw new HttpError(502, 'La API devolvió monedas o fecha inconsistentes');
+    }
+    return { tasa, fechaTasa };
   } catch (e) {
     if (e instanceof HttpError) throw e;
     if (e.name === 'AbortError') throw new HttpError(504, 'La API de tasas no respondió a tiempo');
-    throw new HttpError(502, `No se pudo consultar la API de tasas: ${e.message}`);
+    throw new HttpError(502, 'No se pudo consultar el proveedor de tasas');
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Upsert de la tasa del día (el índice único es por origen, destino y fecha). */
-async function guardarTasa(origen, destino, tasa, fuente, base = new Date()) {
-  const f = new Date(base);
-  f.setUTCHours(0, 0, 0, 0); // una tasa por día
-  const doc = { moneda_origen: origen, moneda_destino: destino, tasa: dec(tasa), fecha: f, fuente };
+/** Solo persiste respuestas validadas del proveedor; nunca valores del cliente. */
+async function guardarTasa(origen, destino, tasa) {
+  const f = tasa.fechaTasa;
+  const decimal = decTasa(tasa.tasa);
+  const doc = { moneda_origen: origen, moneda_destino: destino, tasa: decimal, fecha: f, fuente: 'frankfurter' };
   await tc().updateOne({ moneda_origen: origen, moneda_destino: destino, fecha: f }, { $set: doc }, { upsert: true });
   await invalidar('tasas'); // contador global: las tasas son públicas, sin uid
   return doc;
@@ -121,43 +130,47 @@ async function guardarTasa(origen, destino, tasa, fuente, base = new Date()) {
 tasas.get('/', ah(async (req, res) => {
   const { moneda_origen: o, moneda_destino: d } = req.query;
   const actualizar = req.query.actualizar === 'true';
-  if (actualizar && !(o && d)) throw new HttpError(400, 'actualizar=true requiere moneda_origen y moneda_destino');
-  if (o && d) {
+  if (req.query.actualizar !== undefined && !['true', 'false'].includes(req.query.actualizar)) {
+    throw new HttpError(400, 'actualizar debe ser true o false');
+  }
+  if (o !== undefined || d !== undefined || actualizar) {
+    if (typeof o !== 'string' || !o.trim() || typeof d !== 'string' || !d.trim()) {
+      throw new HttpError(400, 'Se requieren moneda_origen y moneda_destino');
+    }
     const origen = moneda(o);
     const destino = moneda(d);
     // Mismo par: la API externa no cotiza USD->USD y no hay nada que guardar.
     if (origen === destino) {
-      return res.json({ moneda_origen: origen, moneda_destino: destino, tasa: 1, fecha: new Date().toISOString(), fuente: 'identidad' });
+      return res.json({ moneda_origen: origen, moneda_destino: destino, tasa: '1', fecha: new Date().toISOString(), fuente: 'identidad' });
     }
     if (actualizar) {
       let tasa;
       try {
         tasa = await consultarFrankfurter(origen, destino);
       } catch (e) {
-        const previa = await tc().findOne({ moneda_origen: origen, moneda_destino: destino }, { sort: { fecha: -1 } });
+        const previa = await tc().findOne({ moneda_origen: origen, moneda_destino: destino, fuente: 'frankfurter' }, { sort: { fecha: -1 } });
         if (previa) return res.json(serializar(previa));
         throw e;
       }
-      return res.json(serializar(await guardarTasa(origen, destino, tasa, 'frankfurter')));
+      return res.json(serializar(await guardarTasa(origen, destino, tasa)));
     }
     const k = await clave('tasas', null, `${origen}:${destino}`);
     const t = await cachear(k, TTL_TASAS, async () => {
-      const encontrada = await tc().findOne({ moneda_origen: origen, moneda_destino: destino }, { sort: { fecha: -1 } });
+      const encontrada = await tc().findOne({ moneda_origen: origen, moneda_destino: destino, fuente: 'frankfurter' }, { sort: { fecha: -1 } });
       if (!encontrada) throw new HttpError(404, `No hay tasa ${origen}->${destino}`);
       return serializar(encontrada);
     });
     return res.json(t);
   }
   const k = await clave('tasas', null, 'ultimas');
-  res.json(await cachear(k, TTL_TASAS, async () => serializar(await tc().find({}).sort({ fecha: -1 }).limit(100).toArray())));
+  res.json(await cachear(k, TTL_TASAS, async () => serializar(await tc().find({ fuente: 'frankfurter' }).sort({ fecha: -1 }).limit(100).toArray())));
 }));
 
-// POST /api/tasas-cambio { moneda_origen, moneda_destino, tasa, fecha?, fuente? }
-// Carga manual. Upsert por (origen, destino, fecha): el índice único evita duplicados.
-tasas.post('/', ah(async (req, res) => {
-  const b = req.body;
-  const doc = await guardarTasa(moneda(b.moneda_origen), moneda(b.moneda_destino), b.tasa, String(b.fuente || 'manual'), fecha(b.fecha));
-  res.status(201).json(serializar(doc));
-}));
+// No existe un rol administrativo confiable. Un JWT solo permite consultar o
+// solicitar actualización desde Frankfurter, nunca cargar tasas arbitrarias.
+// app.js autentica antes de llegar aquí: sin sesión responde 401.
+tasas.post('/', (_req, res) => {
+  res.status(403).json({ error: 'La carga manual de tasas globales está deshabilitada' });
+});
 
 module.exports = { notificaciones, prefs, tasas };

@@ -1,3 +1,5 @@
+import 'package:byls_app/utils/envio_formulario.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/controllers/ingresos_controller.dart';
@@ -8,7 +10,6 @@ import 'package:byls_app/models/transacciones_model.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 class TransaccionEdit extends StatefulWidget {
@@ -22,6 +23,7 @@ class TransaccionEdit extends StatefulWidget {
 }
 
 class _TransaccionEditState extends State<TransaccionEdit> {
+  final _envio = EnvioFormulario();
   List<CuentaModel> cuentas = [];
   CuentaController cuentaController = CuentaController();
   final AuthController authController = AuthController();
@@ -50,6 +52,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
 
     if (selectedCuentaId != null) {
       await IncomeModel.getTransacciones(selectedCuentaId!).then((value) {
+        if (!context.mounted) return;
         setState(() {
           futureTransaccion = value;
         });
@@ -65,6 +68,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
 
       if (uid != null) {
         final categorias = await CategoriasusuarioModel.getCategorias(uid);
+      if (!mounted) return;
 
         setState(() {
           categoriasGastoUsuario = categorias
@@ -79,6 +83,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
         throw Exception('El UID del usuario es nulo.');
       }
     } catch (e) {
+                if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error al cargar las categorías: $e')),
       );
@@ -123,7 +128,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
 
     selectedCategory = transaccion.tipoTransaccion;
     selectedDate = transaccion.fechaTransaccion;
-    _cantidadController.text = transaccion.montoTransaccion.toString();
+    _cantidadController.text = transaccion.montoTransaccionExacto;
     _descripcionController.text = transaccion.descripcion!;
     isGastosSelected = transaccion.tipoTransaccion == 'Gasto' ? true : false;
     _cargarCategoriasUsuario();
@@ -144,6 +149,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
     final authService = Provider.of<AuthController>(context, listen: false);
     final userId = authService.currentUser?.id;
     final cuentasUsuario = await CuentaModel.getCuentas(userId!);
+      if (!mounted) return;
     setState(() {
       cuentas = cuentasUsuario;
       if (cuentas.isNotEmpty) {
@@ -210,23 +216,9 @@ class _TransaccionEditState extends State<TransaccionEdit> {
             icon: const Icon(Icons.delete, color: Colors.red),
             onPressed: () async {
               try {
-                if (transaccion.tipoTransaccion == 'Ingreso') {
-                  // Saldo de la cuenta seleccionada
-                  double saldo = (cuentas
-                          .firstWhere(
-                              (element) => element.idCuenta == selectedCuentaId)
-                          .saldo)
-                      .toDouble();
-                  //Actualizar saldo de la cuenta
-                  cuentaController.actualizarSaldo(
-                      saldo,
-                      transaccion.idCuenta.toString(),
-                      transaccion.montoTransaccion,
-                      false);
-                }
-
                 await ingresosController
                     .deleteIngreso(transaccion.idTransaccion.toString());
+                if (!context.mounted) return;
 
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -236,6 +228,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
                 );
                 context.go('/app_entry');
               } catch (e) {
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Error al eliminar transacción'),
@@ -260,12 +253,10 @@ class _TransaccionEditState extends State<TransaccionEdit> {
               TextField(
                 style: const TextStyle(color: Colors.white),
                 controller: _cantidadController,
-                keyboardType: TextInputType.number,
-                inputFormatters: <TextInputFormatter>[
-                  FilteringTextInputFormatter.digitsOnly,
-                ],
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: 'Valor',
+                  helperText: ImporteFormulario.ayuda,
                   labelStyle: const TextStyle(color: Colors.white),
                   prefixIcon:
                       const Icon(Icons.attach_money, color: Color(0xFF00BFA5)),
@@ -544,113 +535,20 @@ class _TransaccionEditState extends State<TransaccionEdit> {
                         .toString();
 
                     // Saldo de la cuenta seleccionada
-                    double saldo = (cuentas
-                            .firstWhere((element) =>
-                                element.idCuenta == selectedCuentaId)
-                            .saldo)
-                        .toDouble();
 
-                    double saldoCuentaAnterior = (cuentas
-                            .firstWhere((element) =>
-                                element.idCuenta == transaccion.idCuenta)
-                            .saldo)
-                        .toDouble();
 
                     try {
                       //Actualizar transacción
-                      await ingresosController.updateIngreso(
+                      if (!await _envio.guardar(() async { await ingresosController.updateIngreso(
                         idCuentaSelec,
                         transaccion.idTransaccion.toString(),
                         _descripcionController.text,
-                        double.parse(_cantidadController.text),
+                        ImporteFormulario.interpretarExacto(_cantidadController.text)!,
                         isGastosSelected ? 'Gasto' : 'Ingreso',
                         selectedDate,
                         selectedCategory!,
-                      );
-
-                      //Actualizar saldo de las cuenta
-                      if (transaccion.idCuenta != selectedCuentaId) {
-                        cuentaController.actualizarSaldo(
-                            saldo,
-                            idCuentaSelec,
-                            double.parse(_cantidadController.text),
-                            isGastosSelected ? false : true);
-
-                        if (transaccion.tipoTransaccion == 'Ingreso') {
-                          //Disminuir saldo de la cuenta anterior
-                          cuentaController.actualizarSaldo(
-                              saldoCuentaAnterior,
-                              transaccion.idCuenta.toString(),
-                              transaccion.montoTransaccion,
-                              false);
-                        } else {
-                          //Aumentar saldo de la cuenta anterior
-                          cuentaController.actualizarSaldo(
-                              saldoCuentaAnterior,
-                              transaccion.idCuenta.toString(),
-                              transaccion.montoTransaccion,
-                              true);
-                        }
-                      } else {
-                        if (transaccion.montoTransaccion !=
-                            double.parse(_cantidadController.text)) {
-                          //Actualizar saldo de la cuenta en caso de que tengo el mismo tipo de transacción
-                          if (transaccion.tipoTransaccion == 'Ingreso' &&
-                              !isGastosSelected) {
-                            cuentaController.actualizarSaldoMonto(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                false);
-                          } else if (transaccion.tipoTransaccion == 'Gasto' &&
-                              isGastosSelected) {
-                            cuentaController.actualizarSaldoMonto(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                true);
-                          }
-                          //Actualizar saldo de la cuenta en caso de que tenga diferente tipo de transacción
-                          else if (transaccion.tipoTransaccion == 'Ingreso' &&
-                              isGastosSelected) {
-                            cuentaController.actualizarSaldoTipoTransaccion(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                false);
-                          } else if (transaccion.tipoTransaccion == 'Gasto' &&
-                              !isGastosSelected) {
-                            cuentaController.actualizarSaldoTipoTransaccion(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                true);
-                          }
-                        } else {
-                          //Actualizar saldo de la cuenta en caso de que tenga diferente tipo de transacción
-                          if (transaccion.tipoTransaccion == 'Ingreso' &&
-                              isGastosSelected) {
-                            cuentaController.actualizarSaldoTipoTransaccion(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                false);
-                          } else if (transaccion.tipoTransaccion == 'Gasto' &&
-                              !isGastosSelected) {
-                            cuentaController.actualizarSaldoTipoTransaccion(
-                                saldoCuentaAnterior,
-                                transaccion.idCuenta.toString(),
-                                transaccion.montoTransaccion,
-                                double.parse(_cantidadController.text),
-                                true);
-                          }
-                        }
-                      }
+                      ); })) return;
+      if (!context.mounted) return;
 
                       //Mostrar mensaje de transacción actualizada
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -661,6 +559,7 @@ class _TransaccionEditState extends State<TransaccionEdit> {
                       );
                       context.go("/app_entry");
                     } catch (e) {
+                if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text('Transacción no actualizada'),

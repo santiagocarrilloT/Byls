@@ -1,9 +1,11 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 
 class IncomeModel {
   final String idTransaccion; // ObjectId de MongoDB en texto
   final String? idCuenta; // Relaciona con CuentaModel
-  final double montoTransaccion;
+  final String montoTransaccionExacto;
+  double get montoTransaccion => Dinero.visual(montoTransaccionExacto);
   final String tipoTransaccion; // 'Ingreso' | 'Gasto'
   final DateTime fechaTransaccion;
   final String? descripcion;
@@ -14,14 +16,14 @@ class IncomeModel {
   IncomeModel({
     required this.idTransaccion,
     this.idCuenta,
-    required this.montoTransaccion,
+    required Object montoTransaccion,
     required this.tipoTransaccion,
     required this.fechaTransaccion,
     this.descripcion,
     this.nombreCategoria,
     this.idCategoria,
     this.colorCategoria,
-  });
+  }) : montoTransaccionExacto = Dinero.lectura(montoTransaccion);
 
   // Documento de la colección "transacciones" -> IncomeModel
   factory IncomeModel.fromMap(Map<String, dynamic> map) {
@@ -29,7 +31,7 @@ class IncomeModel {
     return IncomeModel(
       idTransaccion: map['_id'],
       idCuenta: map['cuenta_id'],
-      montoTransaccion: ApiService.aDouble(map['monto']),
+      montoTransaccion: map['monto'],
       tipoTransaccion: ApiService.capitalizar(map['tipo']),
       fechaTransaccion: DateTime.parse(map['fecha']).toLocal(),
       descripcion: map['descripcion'],
@@ -43,7 +45,7 @@ class IncomeModel {
     return {
       '_id': idTransaccion,
       'cuenta_id': idCuenta,
-      'monto': montoTransaccion,
+      'monto': montoTransaccionExacto,
       'tipo': tipoTransaccion.toLowerCase(),
       'fecha': fechaTransaccion.toUtc().toIso8601String(),
       'descripcion': descripcion,

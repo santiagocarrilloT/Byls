@@ -1,3 +1,4 @@
+import 'package:byls_app/services/sesion.dart';
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/presupuesto_model.dart';
 import 'package:byls_app/models/transacciones_model.dart';
@@ -29,14 +30,23 @@ import 'package:go_router/go_router.dart';
 
 class CustomRoutes {
   late final String matchedLocation;
+  static String? _proteger(BuildContext context, GoRouterState state) {
+    if (state.uri.path == '/restablecerPassword') {
+      return state.extra is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(state.extra as String) ? null : '/signIn';
+    }
+    const publicas = {'/signIn', '/signUp', '/resetPass'};
+    return !Sesion.activa && !publicas.contains(state.uri.path) ? '/signIn' : null;
+  }
   static final GoRouter router = GoRouter(
     routes: _routes, // Lista de rutas
+    redirect: _proteger,
     //errorBuilder: (context, state) => ErrorScreen(),
     initialLocation: '/signIn', // Ruta inicial
     initialExtra: null, // Extra inicial
   );
   static final GoRouter routerInit = GoRouter(
     routes: _routes, // Lista de rutas
+    redirect: _proteger,
     //errorBuilder: (context, state) => ErrorScreen(),
     initialLocation: '/app_entry', // Ruta inicial
     initialExtra: null, // Extra inicial
@@ -88,6 +98,10 @@ class CustomRoutes {
       ),
     ),
     GoRoute(
+      path: '/restablecerPassword',
+      builder: (context, state) => NewPassword(permisoRecuperacion: state.extra as String),
+    ),
+    GoRoute(
       path: '/newPass',
       pageBuilder: (context, state) {
         return MaterialPage(
@@ -108,6 +122,7 @@ class CustomRoutes {
     GoRoute(
       path: '/transaccionEdit',
       pageBuilder: (context, state) {
+        if (state.extra is! IncomeModel) return const MaterialPage(child: Scaffold(body: Center(child: Text('Selecciona un movimiento desde el historial'))));
         final IncomeModel transaccion = state.extra as IncomeModel;
         return MaterialPage(
           key: state.pageKey,
@@ -164,6 +179,7 @@ class CustomRoutes {
     GoRoute(
       path: '/configurarNotificaciones',
       pageBuilder: (context, state) {
+        if (state.extra is! Map<String, dynamic>) return const MaterialPage(child: Scaffold(body: Center(child: Text('Selecciona un movimiento para programar el pago'))));
         final Map<String, dynamic> parametrosTransaccion =
             state.extra as Map<String, dynamic>;
         return MaterialPage(

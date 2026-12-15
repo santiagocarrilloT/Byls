@@ -1,9 +1,11 @@
+import 'package:byls_app/utils/envio_formulario.dart';
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/controllers/presupuesto_controller.dart';
 import 'package:byls_app/models/categorias_usuario.dart';
 import 'package:byls_app/models/presupuesto_model.dart';
 import 'package:byls_app/services/api_service.dart';
+import 'package:byls_app/utils/importe_formulario.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
@@ -27,6 +29,7 @@ class _CategoriaFila {
 }
 
 class _PresupuestoFormState extends State<PresupuestoForm> {
+  final _envio = EnvioFormulario();
   static const List<String> _monedas = [
     'COP',
     'USD',
@@ -60,17 +63,15 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     final p = widget.presupuesto;
     if (p != null) {
       _nombreCtrl.text = p.nombre;
-      _ingresoCtrl.text = p.ingresoPeriodo.toStringAsFixed(
-          p.ingresoPeriodo == p.ingresoPeriodo.roundToDouble() ? 0 : 2);
+      _ingresoCtrl.text = p.ingresoPeriodoExacto;
       _tipoPeriodo = p.tipoPeriodo;
-      _moneda = p.moneda.isEmpty ? 'COP' : p.moneda;
+      _moneda = p.moneda;
       _inicio = p.periodoInicio;
       _fin = p.periodoFin;
       for (final c in p.categorias) {
         _filas.add(_CategoriaFila(
           categoriaId: c.categoriaId,
-          limiteInicial: c.limite
-              .toStringAsFixed(c.limite == c.limite.roundToDouble() ? 0 : 2),
+          limiteInicial: c.limiteExacto,
         ));
       }
     } else {
@@ -130,8 +131,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     }
   }
 
-  double? _parseMonto(String texto) =>
-      double.tryParse(texto.trim().replaceAll('.', '').replaceAll(',', '.'));
+  String? _parseMonto(String texto) => ImporteFormulario.interpretarExacto(texto);
 
   Future<void> _elegirFecha(bool esInicio) async {
     final actual = esInicio ? _inicio : _fin;
@@ -157,7 +157,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     if (_nombreCtrl.text.trim().isEmpty)
       return 'Escribe un nombre para el presupuesto';
     final ingreso = _parseMonto(_ingresoCtrl.text);
-    if (ingreso == null || ingreso <= 0)
+    if (ingreso == null || Dinero.comparar(ingreso, '0') <= 0)
       return 'Escribe el ingreso del periodo (mayor que 0)';
     if (!_fin.isAfter(_inicio))
       return 'La fecha fin debe ser posterior a la fecha inicio';
@@ -168,7 +168,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
         return 'Selecciona una categoría en cada fila';
       if (!vistos.add(fila.categoriaId!)) return 'Hay categorías repetidas';
       final limite = _parseMonto(fila.limiteCtrl.text);
-      if (limite == null || limite <= 0)
+      if (limite == null || Dinero.comparar(limite, '0') <= 0)
         return 'Cada límite debe ser mayor que 0';
     }
     return null;
@@ -202,7 +202,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
       nombre: _nombreCtrl.text.trim(),
       tipoPeriodo: _tipoPeriodo,
       periodoInicio: _inicio,
-      periodoFin: _fin,
+      periodoFin: DateTime(_fin.year, _fin.month, _fin.day, 23, 59, 59, 999),
       moneda: _moneda,
       ingresoPeriodo: ingreso,
       disponibleParaGastar: ingreso,
@@ -214,9 +214,12 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     setState(() => _guardando = true);
     try {
       if (_editando) {
-        await _controller.actualizar(widget.presupuesto!.id, presupuesto);
+        if (!await _envio.guardar(() async { await _controller.actualizar(widget.presupuesto!.id, presupuesto,
+            original: widget.presupuesto); })) return;
+      if (!mounted) return;
       } else {
-        await _controller.crear(presupuesto);
+        if (!await _envio.guardar(() async { await _controller.crear(presupuesto, idLocal: _envio.id); })) return;
+      if (!mounted) return;
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -353,16 +356,14 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                           controller: _ingresoCtrl,
                           keyboardType: const TextInputType.numberWithOptions(
                               decimal: true),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                                RegExp(r'[0-9.,]'))
-                          ],
                           style: const TextStyle(color: Colors.white),
                           decoration: _decoracion('Ingreso del periodo',
-                              Icons.attach_money_outlined),
+                                  Icons.attach_money_outlined)
+                              .copyWith(helperText: ImporteFormulario.ayuda,
+                                  helperMaxLines: 3),
                           validator: (_) {
                             final v = _parseMonto(_ingresoCtrl.text);
-                            return (v == null || v <= 0) ? 'Mayor que 0' : null;
+                            return (v == null || Dinero.comparar(v, '0') <= 0) ? 'Mayor que 0' : null;
                           },
                         ),
                       ),
@@ -474,11 +475,10 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
               controller: fila.limiteCtrl,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
-              ],
               style: const TextStyle(color: Colors.white),
-              decoration: _decoracion('Límite', Icons.flag_outlined),
+              decoration: _decoracion('Límite', Icons.flag_outlined)
+                  .copyWith(helperText: ImporteFormulario.ayuda,
+                      helperMaxLines: 3),
             ),
           ),
           IconButton(

@@ -153,13 +153,15 @@ class ColaSincronizacion {
     if (crudo == null || crudo.isEmpty) return <OperacionPendiente>[];
     try {
       final lista = jsonDecode(crudo) as List<dynamic>;
-      return lista
-          .whereType<Map<String, dynamic>>()
-          .map(OperacionPendiente.fromJson)
-          .toList();
+      final operaciones = lista.map((e) => OperacionPendiente.fromJson(
+          Map<String, dynamic>.from(e as Map))).toList();
+      if (operaciones.any((o) => o.uid != uid)) {
+        throw StateError('La cola contiene operaciones de otro usuario');
+      }
+      return operaciones;
     } catch (_) {
-      // Cola corrupta: mejor perderla que bloquear la app con datos ilegibles.
-      return <OperacionPendiente>[];
+      // Conservar el valor original: nunca sobrescribir una cola ilegible.
+      throw StateError('No se puede leer la cola pendiente. Sus datos se conservan.');
     }
   }
 
@@ -169,22 +171,36 @@ class ColaSincronizacion {
 
   static Future<void> _guardar(
       String uid, List<OperacionPendiente> operaciones) async {
+    if (operaciones.any((o) => o.uid != uid)) throw StateError('La cola pertenece a otro usuario');
     final prefs = await SharedPreferences.getInstance();
     if (operaciones.isEmpty) {
-      await prefs.remove(_clave(uid));
+      if (!await prefs.remove(_clave(uid))) throw StateError('No se pudo confirmar la cola');
       return;
     }
-    await prefs.setString(
+    if (!await prefs.setString(
       _clave(uid),
       jsonEncode(operaciones.map((o) => o.toJson()).toList()),
-    );
+    )) throw StateError('No se pudo persistir la cola');
   }
 
-  static Future<void> encolar(OperacionPendiente operacion) {
+  /// Confirmación y reescritura se persisten en una única versión de la cola.
+  /// Si falla, sigue pendiente y se reintenta con el mismo id_local.
+  static Future<void> confirmar(String uid, String id, Map<String, String> ids) =>
+      _bloqueado(() async {
+        final cola = await _cargar(uid);
+        await _guardar(uid, cola.where((o) => o.id != id)
+            .map((o) => o.reescribir(ids)).toList());
+      });
+
+  static Future<bool> encolar(OperacionPendiente operacion) {
     return _bloqueado(() async {
       final operaciones = await _cargar(operacion.uid);
+      if (operaciones.any((o) => o.id == operacion.id ||
+          (operacion.metodo == 'POST' && operacion.idLocal != null &&
+           o.metodo == operacion.metodo && o.ruta == operacion.ruta && o.idLocal == operacion.idLocal))) return false;
       operaciones.add(operacion);
       await _guardar(operacion.uid, operaciones);
+      return true;
     });
   }
 

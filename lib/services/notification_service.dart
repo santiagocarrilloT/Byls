@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -13,6 +14,7 @@ class NotificationService {
   );
 
   static Future inicializacion() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     //Inicialización notificaciones locales (Android)
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -32,6 +34,7 @@ class NotificationService {
     required String cuerpo,
     int id = 0,
   }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     if (!fecha.isAfter(DateTime.now())) return;
     await plugin.zonedSchedule(
       id,

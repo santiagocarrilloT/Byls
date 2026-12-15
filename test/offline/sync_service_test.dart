@@ -17,6 +17,8 @@ void main() {
     Sesion.token = 'token';
     Sesion.usuario = const UsuarioSesion(id: 'u1', email: 'a@b.c');
     SyncService.online.value = true;
+    SyncService.colaIlegible.value = false;
+    SyncService.rechazadas.value = 0;
     SyncService.pendientes.value = 0;
     SyncService.sincronizando.value = false;
     ApiService.transporte = null;
@@ -29,6 +31,8 @@ void main() {
     Sesion.token = null;
     Sesion.usuario = null;
     SyncService.online.value = true;
+    SyncService.colaIlegible.value = false;
+    SyncService.rechazadas.value = 0;
     SyncService.pendientes.value = 0;
     SyncService.leerConectividad = null;
     SyncService.cambiosConectividad = null;
@@ -66,7 +70,7 @@ void main() {
     await encolar('POST', '/cuentas',
         cuerpo: {'nombre_cuenta': 'Ahorro'}, idLocal: 'tmp-1');
     await encolar('POST', '/transacciones',
-        cuerpo: {'cuenta_id': 'tmp-1', 'monto': 5, 'tipo': 'gasto'},
+        cuerpo: {'cuenta_id': 'tmp-1', 'monto': '5', 'tipo': 'gasto'},
         idLocal: 'tmp-2');
     SyncService.pendientes.value = 2;
 
@@ -82,7 +86,7 @@ void main() {
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async =>
         throw ApiException(401, 'token vencido');
 
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 5});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '5'});
 
     await SyncService.sincronizar();
 
@@ -92,7 +96,7 @@ void main() {
     expect(SyncService.pendientes.value, 1);
   });
 
-  test('un 400 descarta solo esa operación y sigue con las demás', () async {
+  test('un 400 conserva la operación y sus dependientes para revisión', () async {
     var llamada = 0;
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async {
       llamada++;
@@ -100,22 +104,22 @@ void main() {
       return {'_id': 'ok'};
     };
 
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 2});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '2'});
 
     await SyncService.sincronizar();
 
-    expect(llamada, 2);
-    expect(await ColaSincronizacion.cargar('u1'), isEmpty);
-    expect(SyncService.pendientes.value, 0);
+    expect(llamada, 1);
+    expect(await ColaSincronizacion.cargar('u1'), hasLength(2));
+    expect(SyncService.pendientes.value, 2);
   });
 
   test('si la red se cae a mitad de la ronda conserva el resto', () async {
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async =>
         throw http.ClientException('sin red');
 
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 2});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '2'});
 
     await SyncService.sincronizar();
 
@@ -132,7 +136,7 @@ void main() {
       llamadas++;
       return {'_id': 'x'};
     };
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
     SyncService.online.value = false;
 
     await SyncService.sincronizar();
@@ -141,13 +145,13 @@ void main() {
     expect(await ColaSincronizacion.cargar('u1'), hasLength(1));
   });
 
-  test('cerrarSesionLocal borra cola y caché del usuario', () async {
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
+  test('cerrarSesionLocal conserva cola y limpia caché del usuario', () async {
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
     SyncService.pendientes.value = 1;
 
     await SyncService.cerrarSesionLocal('u1');
 
-    expect(await ColaSincronizacion.cargar('u1'), isEmpty);
+    expect(await ColaSincronizacion.cargar('u1'), hasLength(1));
     expect(SyncService.pendientes.value, 0);
   });
 
@@ -157,26 +161,26 @@ void main() {
       llamada++;
       if (llamada == 1) {
         // Como SyncService._encolar: otra escritura llega mientras se envía.
-        await encolar('POST', '/transacciones', cuerpo: {'monto': 99});
+        await encolar('POST', '/transacciones', cuerpo: {'monto': '99'});
         return {'_id': 'real-1'};
       }
       throw http.ClientException('red caída en el segundo envío');
     };
 
     await encolar('POST', '/transacciones',
-        cuerpo: {'monto': 1}, idLocal: 'tmp-1');
+        cuerpo: {'monto': '1'}, idLocal: 'tmp-1');
 
     await SyncService.sincronizar();
 
     final cola = await ColaSincronizacion.cargar('u1');
     expect(cola, hasLength(1));
-    expect(cola.single.cuerpo['monto'], 99);
+    expect(cola.single.cuerpo['monto'], '99');
   });
 
   test('detener olvida el estado offline para la próxima sesión', () async {
     SyncService.online.value = false;
     ApiService.proveedorOnline = () => SyncService.online.value;
-    ApiService.encolador = (_) async {};
+    ApiService.encolador = (_) async => true;
 
     await SyncService.detener();
 
@@ -187,12 +191,12 @@ void main() {
 
   test('al sincronizar refresca la caché con los datos del servidor', () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'tmp-1', 'saldo': 5.0},
+      {'_id': 'tmp-1', 'saldo': '5'},
     ]);
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async {
       if (metodo == 'GET') {
         return [
-          {'_id': 'real-1', 'saldo': 5.0},
+          {'_id': 'real-1', 'saldo': '5'},
         ];
       }
       return {'_id': 'real-1'};
@@ -210,6 +214,8 @@ void main() {
 
   test('hayAviso se activa sin conexión o con cambios pendientes', () {
     SyncService.online.value = true;
+    SyncService.colaIlegible.value = false;
+    SyncService.rechazadas.value = 0;
     SyncService.pendientes.value = 0;
     expect(SyncService.hayAviso, false);
 
@@ -229,7 +235,7 @@ void main() {
     ApiService.transporte =
         (metodo, ruta, {query, cuerpo}) async => {'_id': 'real-1'};
 
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
     SyncService.pendientes.value = 1;
     await SyncService.preparar();
     expect(SyncService.online.value, false);
@@ -274,7 +280,7 @@ void main() {
 
   test('iniciar con sesión carga la cola pendiente', () async {
     await SyncService.detener();
-    await encolar('POST', '/transacciones', cuerpo: {'monto': 1});
+    await encolar('POST', '/transacciones', cuerpo: {'monto': '1'});
     SyncService.online.value = false;
     SyncService.leerConectividad = () async => [ConnectivityResult.none];
     SyncService.cambiosConectividad = const Stream.empty();

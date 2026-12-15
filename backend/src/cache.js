@@ -8,7 +8,7 @@
 //   (SCAN/KEYS) y la entrada vieja simplemente caduca por su TTL.
 require('dotenv').config();
 
-const PREFIX = 'byls';
+const PREFIX = 'byls:decimal-v1';
 const TTL_VERSION = 60 * 60 * 24 * 30; // 30 días: el contador se refresca en cada INCR
 
 let cliente = null;

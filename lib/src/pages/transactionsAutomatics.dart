@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/envio_formulario.dart';
 import 'package:byls_app/controllers/pago_automatico_controller.dart';
 import 'package:byls_app/services/api_service.dart';
 import 'package:byls_app/services/notification_service.dart';
@@ -9,7 +10,7 @@ class NotificationsTransactions extends StatefulWidget {
   final String idCuenta;
   final String descripcionTransaccion;
   final String categoriaSeleccionada;
-  final double montoTransaccion;
+  final String montoTransaccion;
   final String tipoTransaccion;
   final DateTime fechaTransaccion;
 
@@ -32,11 +33,12 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
   DateTime? fechaSeleccionada;
   TimeOfDay? horaSeleccionada;
   bool _guardando = false;
+  final _envio = EnvioFormulario();
 
   late String idCuenta;
   late String descripcionTransaccion;
   late String categoriaSeleccionada;
-  late double montoTransaccion;
+  late String montoTransaccion;
   late String tipoTransaccion;
   late DateTime fechaTransaccion;
 
@@ -87,6 +89,7 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
 
   //El pago se crea en el backend; el teléfono solo programa el recordatorio.
   Future<void> _programarPago() async {
+    if (_guardando) return;
     if (fechaSeleccionada == null || horaSeleccionada == null) {
       _avisar('Selecciona la fecha y la hora del pago');
       return;
@@ -108,6 +111,7 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
     try {
       // La transacción la ejecuta el backend (scheduler) en la fecha indicada.
       await PagoAutomaticoController.crear(
+        idLocal: _envio.id,
         cuentaId: idCuenta,
         nombre: descripcionTransaccion,
         categoria: categoriaSeleccionada,
@@ -117,14 +121,17 @@ class _NotificationsTransactionsState extends State<NotificationsTransactions> {
       );
 
       // Recordatorio local: no crea la transacción, solo avisa.
-      await NotificationService.programar(
+      try { await NotificationService.programar(
         fechaHora,
         id: fechaHora.millisecondsSinceEpoch ~/ 1000,
         titulo: 'Pago programado',
         cuerpo:
-            '$descripcionTransaccion por ${montoTransaccion.toStringAsFixed(2)}',
+            '$descripcionTransaccion por ${montoTransaccion}',
       );
 
+      } catch (_) {
+        if (mounted) _avisar('Pago registrado; el recordatorio local no pudo programarse.');
+      }
       if (!mounted) return;
       _avisar(
         'Pago programado para ${DateFormat('yyyy-MM-dd HH:mm').format(fechaHora)}',

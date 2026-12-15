@@ -1,3 +1,4 @@
+const M = require('./money');
 // Lógica compartida de movimientos: saldo de cuentas, moneda base, tasas y categorías.
 const { client, getDb } = require('./db');
 const { HttpError, dec, num, oid } = require('./utils');
@@ -20,7 +21,7 @@ async function preferencias(uid, session) {
   const p = await getDb().collection('preferencias_usuario').findOne({ uid }, { session });
   return {
     moneda_principal: p?.moneda_principal || process.env.MONEDA_BASE_DEFECTO || 'COP',
-    umbral_gasto_hormiga: p ? num(p.umbral_gasto_hormiga) : 20000,
+    umbral_gasto_hormiga: p ? num(p.umbral_gasto_hormiga) : '20000',
     frecuencia_hormiga_minima: p?.frecuencia_hormiga_minima ?? 3,
     porcentaje_alerta_presupuesto: p?.porcentaje_alerta_presupuesto ?? 80,
   };
@@ -30,26 +31,28 @@ async function preferencias(uid, session) {
 async function tasaCambio(origen, destino, session) {
   if (origen === destino) return null;
   const tasas = getDb().collection('tasas_cambio');
-  const directa = await tasas.findOne({ moneda_origen: origen, moneda_destino: destino }, { sort: { fecha: -1 }, session });
+  const directa = await tasas.findOne({ moneda_origen: origen, moneda_destino: destino, fuente: 'frankfurter' }, { sort: { fecha: -1 }, session });
   if (directa) return num(directa.tasa);
-  const inversa = await tasas.findOne({ moneda_origen: destino, moneda_destino: origen }, { sort: { fecha: -1 }, session });
-  if (inversa && num(inversa.tasa) !== 0) return 1 / num(inversa.tasa);
+  const inversa = await tasas.findOne({ moneda_origen: destino, moneda_destino: origen, fuente: 'frankfurter' }, { sort: { fecha: -1 }, session });
+  if (inversa) return M.serializar(M.dividir('1', num(inversa.tasa), 18));
   return null;
 }
 
 /** Calcula monto_base / tasa_aplicada para un monto en `monedaMov`. */
+async function convertirMoneda(monto, origen, destino, session) {
+  if (origen === destino) return { monto: num(dec(monto)), tasa: null };
+  const tasas = getDb().collection('tasas_cambio');
+  const directa = await tasas.findOne({ moneda_origen: origen, moneda_destino: destino, fuente: 'frankfurter' }, { sort: { fecha: -1 }, session });
+  if (directa) return { monto: M.serializar(M.convertirDirecta(monto, num(directa.tasa))), tasa: num(directa.tasa) };
+  const inversa = await tasas.findOne({ moneda_origen: destino, moneda_destino: origen, fuente: 'frankfurter' }, { sort: { fecha: -1 }, session });
+  if (!inversa) throw new HttpError(422, 'Falta una cotización confiable para esta moneda');
+  return { monto: M.serializar(M.convertirInversa(monto, num(inversa.tasa))), tasa: M.serializar(M.dividir('1', num(inversa.tasa), 18)) };
+}
 async function montoBase(uid, monto, monedaMov, session) {
   const { moneda_principal } = await preferencias(uid, session);
-  const tasa = await tasaCambio(monedaMov, moneda_principal, session);
-  if (monedaMov !== moneda_principal && tasa === null) {
-    // Sin tasa registrada: se guarda el mismo monto y tasa null para no bloquear el registro.
-    return { monto_base: dec(monto), moneda_base: moneda_principal, tasa_aplicada: null };
-  }
-  return {
-    monto_base: dec(tasa === null ? monto : monto * tasa),
-    moneda_base: moneda_principal,
-    tasa_aplicada: tasa === null ? null : dec(tasa),
-  };
+  const c = await convertirMoneda(monto, monedaMov, moneda_principal, session);
+  return { monto_base: dec(c.monto), moneda_base: moneda_principal,
+    tasa_aplicada: c.tasa === null ? null : M.aDecimal128Tasa(c.tasa) };
 }
 
 async function cuentaDelUsuario(uid, cuentaId, session) {
@@ -89,10 +92,13 @@ function signo(tipo) {
 }
 
 async function moverSaldo(cuentaId, delta, session) {
-  if (delta === 0) return;
-  await getDb()
-    .collection('cuentas')
-    .updateOne({ _id: cuentaId }, { $inc: { saldo: dec(delta) }, $set: { actualizada_en: new Date() } }, { session });
+  if (M.comparar(delta, '0') === 0) return;
+  const cuenta = await getDb().collection('cuentas').findOneAndUpdate(
+    { _id: cuentaId }, { $inc: { saldo: dec(delta) }, $set: { actualizada_en: new Date() } },
+    { session, returnDocument: 'after' });
+  if (!cuenta) throw new HttpError(404, 'Cuenta no encontrada');
+  M.validarImporte(num(cuenta.saldo)); // En una transacción, fallar revierte el incremento.
+
 }
 
-module.exports = { enTransaccion, preferencias, tasaCambio, montoBase, cuentaDelUsuario, resolverCategoria, signo, moverSaldo };
+module.exports = { enTransaccion, preferencias, tasaCambio, convertirMoneda, montoBase, cuentaDelUsuario, resolverCategoria, signo, moverSaldo };

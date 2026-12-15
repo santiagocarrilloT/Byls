@@ -21,7 +21,7 @@ void main() {
     ApiService.transporte = null;
     ApiService.proveedorOnline = null;
     ApiService.baseUrlOverride = null;
-    ApiService.encolador = (op) async => encoladas.add(op);
+    ApiService.encolador = (op) async { encoladas.add(op); return true; };
   });
 
   tearDown(() {
@@ -88,13 +88,13 @@ void main() {
   test('POST sin red se encola y aplica el cambio optimista', () async {
     await AlmacenLocal.guardar('/transacciones', {'cuenta_id': 'c1'}, []);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 100.0},
+      {'_id': 'c1', 'saldo': '100', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
     final respuesta = await ApiService.post('/transacciones', {
       'cuenta_id': 'c1',
-      'monto': 30,
+      'monto': '30',
       'tipo': 'gasto',
       'fecha': DateTime.now().toUtc().toIso8601String(),
       'descripcion': 'Café',
@@ -116,7 +116,7 @@ void main() {
     expect(transacciones.single['categoria'], {'nombre_categoria': 'Ocio'});
 
     final cuentas = (await AlmacenLocal.leer('/cuentas', null))!.datos as List;
-    expect(cuentas.single['saldo'], 70.0);
+    expect(cuentas.single['saldo'], '70');
   });
 
   test('un error del servidor no se encola', () async {
@@ -124,7 +124,7 @@ void main() {
         throw ApiException(400, 'datos inválidos');
 
     await expectLater(
-      ApiService.post('/transacciones', {'monto': 5}),
+      ApiService.post('/transacciones', {'monto': '5'}),
       throwsA(isA<ApiException>()),
     );
     expect(encoladas, isEmpty);
@@ -147,10 +147,10 @@ void main() {
 
   test('DELETE sin red se encola y revierte el saldo cacheado', () async {
     await AlmacenLocal.guardar('/transacciones', null, [
-      {'_id': 't1', 'cuenta_id': 'c1', 'monto': 40.0, 'tipo': 'gasto'},
+      {'_id': 't1', 'cuenta_id': 'c1', 'monto': '40', 'tipo': 'gasto'},
     ]);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 60.0},
+      {'_id': 'c1', 'saldo': '60', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
@@ -162,30 +162,30 @@ void main() {
     expect(
         ((await AlmacenLocal.leer('/cuentas', null))!.datos as List)
             .single['saldo'],
-        100.0);
+        '100');
   });
 
   test('PUT sin red actualiza el monto y corrige el saldo por el delta',
       () async {
     await AlmacenLocal.guardar('/transacciones', null, [
-      {'_id': 't1', 'cuenta_id': 'c1', 'monto': 40.0, 'tipo': 'gasto'},
+      {'_id': 't1', 'cuenta_id': 'c1', 'monto': '40', 'tipo': 'gasto'},
     ]);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 60.0},
+      {'_id': 'c1', 'saldo': '60', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
-    await ApiService.put('/transacciones/t1', {'monto': 10});
+    await ApiService.put('/transacciones/t1', {'monto': '10'});
 
     expect(encoladas.single.metodo, 'PUT');
     final transaccion =
         ((await AlmacenLocal.leer('/transacciones', null))!.datos as List)
             .single;
-    expect(transaccion['monto'], 10.0);
+    expect(transaccion['monto'], '10');
     expect(
         ((await AlmacenLocal.leer('/cuentas', null))!.datos as List)
             .single['saldo'],
-        90.0);
+        '90');
   });
 
   test('POST de cuenta sin red la agrega a la lista cacheada', () async {
@@ -204,21 +204,21 @@ void main() {
     expect(cuentas, hasLength(1));
     expect(cuentas.single['_id'], encoladas.single.idLocal);
     expect(cuentas.single['nombre_cuenta'], 'Ahorro');
-    expect(cuentas.single['saldo'], 250.0);
+    expect(cuentas.single['saldo'], '250');
   });
 
   test('POST de transferencia sin red mueve ambos saldos', () async {
     await AlmacenLocal.guardar('/transferencias', null, []);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'origen', 'saldo': 100.0},
-      {'_id': 'destino', 'saldo': 50.0},
+      {'_id': 'origen', 'saldo': '100', 'moneda': 'COP'},
+      {'_id': 'destino', 'saldo': '50', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
     await ApiService.post('/transferencias', {
       'cuenta_origen_id': 'origen',
       'cuenta_destino_id': 'destino',
-      'monto': 30,
+      'monto': '30',
       'descripcion': 'Ahorro',
       'fecha': DateTime.now().toUtc().toIso8601String(),
     });
@@ -226,11 +226,11 @@ void main() {
     final transferencias =
         (await AlmacenLocal.leer('/transferencias', null))!.datos as List;
     expect(transferencias, hasLength(1));
-    expect(transferencias.single['monto_origen'], 30.0);
+    expect(transferencias.single['monto_origen'], '30');
 
     final cuentas = (await AlmacenLocal.leer('/cuentas', null))!.datos as List;
-    expect(cuentas[0]['saldo'], 70.0);
-    expect(cuentas[1]['saldo'], 80.0);
+    expect(cuentas[0]['saldo'], '70');
+    expect(cuentas[1]['saldo'], '80');
   });
 
   test('POST de categoría sin red la agrega a la lista del usuario', () async {
@@ -254,28 +254,28 @@ void main() {
 
   test('PUT de cuenta sin red refleja nombre y saldo en la caché', () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'nombre_cuenta': 'Vieja', 'saldo': 10.0},
+      {'_id': 'c1', 'nombre_cuenta': 'Vieja', 'saldo': '10'},
     ]);
     ApiService.proveedorOnline = () => false;
 
     await ApiService.put(
-        '/cuentas/c1', {'nombre_cuenta': 'Nueva', 'saldo': 77});
+        '/cuentas/c1', {'nombre_cuenta': 'Nueva', 'saldo': '77'});
 
     final cuenta =
         ((await AlmacenLocal.leer('/cuentas', null))!.datos as List).single;
     expect(cuenta['nombre_cuenta'], 'Nueva');
-    expect(cuenta['saldo'], 77.0);
+    expect(cuenta['saldo'], '77');
   });
 
   test('DELETE de cuenta sin red la quita y purga sus movimientos cacheados',
       () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 10.0},
-      {'_id': 'c2', 'saldo': 20.0},
+      {'_id': 'c1', 'saldo': '10', 'moneda': 'COP'},
+      {'_id': 'c2', 'saldo': '20', 'moneda': 'COP'},
     ]);
     await AlmacenLocal.guardar('/transacciones', null, [
-      {'_id': 't1', 'cuenta_id': 'c1', 'monto': 5.0, 'tipo': 'gasto'},
-      {'_id': 't2', 'cuenta_id': 'c2', 'monto': 5.0, 'tipo': 'gasto'},
+      {'_id': 't1', 'cuenta_id': 'c1', 'monto': '5', 'tipo': 'gasto'},
+      {'_id': 't2', 'cuenta_id': 'c2', 'monto': '5', 'tipo': 'gasto'},
     ]);
     ApiService.proveedorOnline = () => false;
 
@@ -301,8 +301,8 @@ void main() {
       },
     ]);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'a', 'saldo': 70.0},
-      {'_id': 'b', 'saldo': 80.0},
+      {'_id': 'a', 'saldo': '70', 'moneda': 'COP'},
+      {'_id': 'b', 'saldo': '80', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
@@ -310,8 +310,8 @@ void main() {
 
     expect((await AlmacenLocal.leer('/transferencias', null))!.datos, isEmpty);
     final cuentas = (await AlmacenLocal.leer('/cuentas', null))!.datos as List;
-    expect(cuentas[0]['saldo'], 100.0);
-    expect(cuentas[1]['saldo'], 50.0);
+    expect(cuentas[0]['saldo'], '100');
+    expect(cuentas[1]['saldo'], '50');
   });
 
   test('PUT y DELETE de categoría sin red se reflejan en la caché', () async {
@@ -360,21 +360,21 @@ void main() {
       {
         '_id': 't1',
         'cuenta_id': 'c1',
-        'monto': 40.0,
+        'monto': '40',
         'tipo': 'gasto',
         'descripcion': 'vieja',
         'categoria': {'nombre_categoria': 'Vieja'},
       },
     ]);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 60.0},
-      {'_id': 'c2', 'saldo': 0.0},
+      {'_id': 'c1', 'saldo': '60', 'moneda': 'COP'},
+      {'_id': 'c2', 'saldo': '0', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
     await ApiService.put('/transacciones/t1', {
       'cuenta_id': 'c2',
-      'monto': 10,
+      'monto': '10',
       'tipo': 'ingreso',
       'descripcion': 'nueva',
       'nombre_categoria': 'Nueva',
@@ -384,25 +384,25 @@ void main() {
         ((await AlmacenLocal.leer('/transacciones', null))!.datos as List)
             .single;
     expect(transaccion['cuenta_id'], 'c2');
-    expect(transaccion['monto'], 10.0);
+    expect(transaccion['monto'], '10');
     expect(transaccion['tipo'], 'ingreso');
     expect(transaccion['descripcion'], 'nueva');
     expect(transaccion['categoria'], {'nombre_categoria': 'Nueva'});
 
     final cuentas = (await AlmacenLocal.leer('/cuentas', null))!.datos as List;
-    expect(cuentas[0]['saldo'], 100.0); // revierte el gasto viejo
-    expect(cuentas[1]['saldo'], 10.0); // aplica el ingreso nuevo
+    expect(cuentas[0]['saldo'], '100'); // revierte el gasto viejo
+    expect(cuentas[1]['saldo'], '10'); // aplica el ingreso nuevo
   });
 
   test('DELETE de transacciones con query de cuenta ajusta el saldo una vez',
       () async {
     await AlmacenLocal.guardar('/transacciones', null, [
-      {'_id': 't1', 'cuenta_id': 'c1', 'monto': 10.0, 'tipo': 'gasto'},
-      {'_id': 't2', 'cuenta_id': 'c1', 'monto': 25.0, 'tipo': 'ingreso'},
-      {'_id': 't3', 'cuenta_id': 'c2', 'monto': 5.0, 'tipo': 'gasto'},
+      {'_id': 't1', 'cuenta_id': 'c1', 'monto': '10', 'tipo': 'gasto'},
+      {'_id': 't2', 'cuenta_id': 'c1', 'monto': '25', 'tipo': 'ingreso'},
+      {'_id': 't3', 'cuenta_id': 'c2', 'monto': '5', 'tipo': 'gasto'},
     ]);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 100.0},
+      {'_id': 'c1', 'saldo': '100', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
@@ -415,15 +415,15 @@ void main() {
     expect(
         ((await AlmacenLocal.leer('/cuentas', null))!.datos as List)
             .single['saldo'],
-        85.0); // -(-10) - 25
+        '85'); // -(-10) - 25
   });
 
   test('PUT de cuenta y de su saldo sin red cubren lista y endpoint de saldo',
       () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'nombre_cuenta': 'Vieja', 'saldo': 10.0},
+      {'_id': 'c1', 'nombre_cuenta': 'Vieja', 'saldo': '10'},
     ]);
-    await AlmacenLocal.guardar('/cuentas/c1/saldo', null, {'saldo': 10.0});
+    await AlmacenLocal.guardar('/cuentas/c1/saldo', null, {'saldo': '10'});
     ApiService.proveedorOnline = () => false;
 
     await ApiService.put('/cuentas/c1', {
@@ -438,10 +438,10 @@ void main() {
     await ApiService.put('/cuentas/c1/saldo', {'saldo': '42'});
 
     final saldo = (await AlmacenLocal.leer('/cuentas/c1/saldo', null))!.datos;
-    expect(saldo['saldo'], 42.0);
+    expect(saldo['saldo'], '42');
     cuenta =
         ((await AlmacenLocal.leer('/cuentas', null))!.datos as List).single;
-    expect(cuenta['saldo'], 42.0);
+    expect(cuenta['saldo'], '42');
   });
 
   test('POST de transferencia respeta el filtro de cada lista cacheada',
@@ -454,15 +454,15 @@ void main() {
     await AlmacenLocal.guardar('/transacciones', {'cuenta_id': 'origen'}, []);
     await AlmacenLocal.guardar('/transacciones', {'cuenta_id': 'otra'}, []);
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'origen', 'saldo': 100.0},
-      {'_id': 'destino', 'saldo': 0.0},
+      {'_id': 'origen', 'saldo': '100', 'moneda': 'COP'},
+      {'_id': 'destino', 'saldo': '0', 'moneda': 'COP'},
     ]);
     ApiService.proveedorOnline = () => false;
 
     await ApiService.post('/transferencias', {
       'cuenta_origen_id': 'origen',
       'cuenta_destino_id': 'destino',
-      'monto': 25,
+      'monto': '25',
     });
 
     expect(
@@ -487,8 +487,8 @@ void main() {
         isEmpty);
 
     final cuentas = (await AlmacenLocal.leer('/cuentas', null))!.datos as List;
-    expect(cuentas[0]['saldo'], 75.0);
-    expect(cuentas[1]['saldo'], 25.0);
+    expect(cuentas[0]['saldo'], '75');
+    expect(cuentas[1]['saldo'], '25');
   });
 
   test('las listas con periodo solo reciben transacciones del periodo',
@@ -510,7 +510,7 @@ void main() {
 
     Future<void> crear(DateTime fecha) => ApiService.post('/transacciones', {
           'cuenta_id': 'c1',
-          'monto': 5,
+          'monto': '5',
           'tipo': 'gasto',
           'fecha': fecha.toUtc().toIso8601String(),
         });
@@ -542,7 +542,7 @@ void main() {
     await AlmacenLocal.guardar('/transacciones', {'periodo': 'Día'}, []);
     ApiService.proveedorOnline = () => false;
 
-    await ApiService.post('/transacciones', {'cuenta_id': 'c1', 'monto': 1});
+    await ApiService.post('/transacciones', {'cuenta_id': 'c1', 'monto': '1'});
 
     final lista =
         (await AlmacenLocal.leer('/transacciones', {'periodo': 'Día'}))!.datos
@@ -608,12 +608,12 @@ void main() {
     expect(peticiones.last.query, 'periodo=Mes');
 
     expect(
-        await ApiService.post('/transacciones', {'monto': 5}), {'_id': 't1'});
+        await ApiService.post('/transacciones', {'monto': '5'}), {'_id': 't1'});
     final enviado = jsonDecode(peticiones.last.cuerpo!) as Map;
-    expect(enviado['monto'], 5);
+    expect(enviado['monto'], '5');
     expect(enviado['id_local'], isNotNull);
 
-    await ApiService.put('/transacciones/t1', {'monto': 6});
+    await ApiService.put('/transacciones/t1', {'monto': '6'});
     await ApiService.patch('/notificaciones/n1', {'leida': true});
     await ApiService.delete('/transacciones/t1');
     expect(peticiones.map((p) => p.metodo).skip(1),

@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:byls_app/services/offline/almacen_local.dart';
@@ -56,7 +57,7 @@ class ActualizacionOptimista {
           }
       }
     } catch (e) {
-      debugPrint('Actualización optimista ignorada ($metodo $ruta): $e');
+      debugPrint('Actualización optimista pendiente de refrescar: ${e.runtimeType}');
     }
   }
 
@@ -116,7 +117,7 @@ class ActualizacionOptimista {
     if (vieja == null) {
       return; // sin datos previos no hay delta fiable que aplicar
     }
-    await _ajustarSaldo(_texto(vieja['cuenta_id']), -_firma(vieja));
+    await _ajustarSaldo(_texto(vieja['cuenta_id']), Dinero.negar(_firma(vieja)));
     final nueva = Map<String, dynamic>.from(vieja)
       ..addAll({
         if (cuerpo['monto'] != null) 'monto': _num(cuerpo['monto']),
@@ -138,23 +139,24 @@ class ActualizacionOptimista {
         datos.removeWhere((t) => t is Map && t['_id'] == id);
       });
       if (vieja != null) {
-        await _ajustarSaldo(_texto(vieja['cuenta_id']), -_firma(vieja));
+        await _ajustarSaldo(_texto(vieja['cuenta_id']), Dinero.negar(_firma(vieja)));
         await _invalidarReportes();
       }
       return;
     }
 
     if (cuentaFiltro == null) return;
-    var delta = 0.0;
+    var delta = '0';
+    final vistos = <String>{};
     await AlmacenLocal.mutar('/transacciones', (clave, datos) {
       if (datos is! List) return;
       datos.removeWhere((t) {
-        if (t is! Map || _texto(t['cuenta_id']) != cuentaFiltro) return false;
-        delta += _firma(Map<String, dynamic>.from(t));
+        if (t is! Map || _texto(t['cuenta_id']) != cuentaFiltro || !['ingreso', 'gasto'].contains(_texto(t['tipo'])?.toLowerCase())) return false;
+        if (vistos.add(t['_id'].toString())) delta = Dinero.sumar(delta, _firma(Map<String, dynamic>.from(t)));
         return true;
       });
     });
-    await _ajustarSaldo(cuentaFiltro, -delta);
+    await _ajustarSaldo(cuentaFiltro, Dinero.negar(delta));
     await _invalidarReportes();
   }
 
@@ -203,7 +205,7 @@ class ActualizacionOptimista {
       '_id': idLocal,
       'uid': '',
       'nombre_cuenta': nombre,
-      'saldo': _num(cuerpo['saldo_inicial'] ?? cuerpo['saldo']),
+      'saldo': _num(cuerpo['saldo_inicial'] ?? cuerpo['saldo'] ?? '0'),
       'moneda': cuerpo['moneda'],
       'icono_cuenta': cuerpo['icono_cuenta'],
       'tipo_cuenta': cuerpo['tipo_cuenta'] ?? 'banco',
@@ -335,7 +337,7 @@ class ActualizacionOptimista {
       }
     });
 
-    await _ajustarSaldo(origen, -monto);
+    await _ajustarSaldo(origen, Dinero.negar(monto));
     await _ajustarSaldo(destino, monto);
     await _invalidarReportes();
   }
@@ -358,9 +360,9 @@ class ActualizacionOptimista {
     });
 
     if (vieja == null) return;
-    final monto = _num(vieja!['monto_origen'] ?? vieja!['monto_destino']);
+    final monto = _num(vieja!['monto_origen']);
     await _ajustarSaldo(_texto(vieja!['cuenta_origen_id']), monto);
-    await _ajustarSaldo(_texto(vieja!['cuenta_destino_id']), -monto);
+    await _ajustarSaldo(_texto(vieja!['cuenta_destino_id']), Dinero.negar(_num(vieja!['monto_destino'])));
     await _invalidarReportes();
   }
 
@@ -426,25 +428,25 @@ class ActualizacionOptimista {
   // ---------------------------------------------------------------------------
 
   /// Cuánto suma la transacción al saldo de su cuenta (un gasto resta).
-  static double _firma(Map<String, dynamic> transaccion) {
+  static String _firma(Map<String, dynamic> transaccion) {
     final monto = _num(transaccion['monto']);
     final tipo = (_texto(transaccion['tipo']) ?? '').toLowerCase();
-    return tipo == 'ingreso' ? monto : -monto;
+    return tipo == 'ingreso' ? monto : Dinero.negar(monto);
   }
 
-  static Future<void> _ajustarSaldo(String? cuentaId, double delta) async {
-    if (cuentaId == null || delta == 0) return;
+  static Future<void> _ajustarSaldo(String? cuentaId, String delta) async {
+    if (cuentaId == null || delta == '0') return;
     final rutaSaldo = '/cuentas/$cuentaId/saldo';
     await AlmacenLocal.mutar('/cuentas', (clave, datos) {
       if (datos is List) {
         for (final c in datos) {
           if (c is Map && c['_id'] == cuentaId) {
-            c['saldo'] = _num(c['saldo']) + delta;
+            c['saldo'] = Dinero.sumar(_num(c['saldo']), delta);
           }
         }
       } else if (datos is Map &&
           AlmacenLocal.descomponer(clave).ruta == rutaSaldo) {
-        datos['saldo'] = _num(datos['saldo']) + delta;
+        datos['saldo'] = Dinero.sumar(_num(datos['saldo']), delta);
       }
     });
   }
@@ -457,6 +459,9 @@ class ActualizacionOptimista {
   /// ¿La lista cacheada en [clave] incluiría una transacción de esa cuenta y fecha?
   static bool _aplicaQuery(String clave, {String? cuentaId, DateTime? fecha}) {
     final query = AlmacenLocal.descomponer(clave).query;
+    final desde = DateTime.tryParse(_texto(query['desde']) ?? '');
+    final hasta = DateTime.tryParse(_texto(query['hasta']) ?? '');
+    if (fecha != null && ((desde != null && fecha.isBefore(desde)) || (hasta != null && fecha.isAfter(hasta)))) return false;
     final filtroCuenta = _texto(query['cuenta_id']);
     if (filtroCuenta != null && filtroCuenta != cuentaId) return false;
 
@@ -471,7 +476,8 @@ class ActualizacionOptimista {
       case 'Día':
         return dia == hoy;
       case 'Semana':
-        return !dia.isBefore(hoy.subtract(const Duration(days: 6)));
+        final lunes = hoy.subtract(Duration(days: hoy.weekday - 1));
+        return !dia.isBefore(lunes) && dia.isBefore(lunes.add(const Duration(days: 7)));
       case 'Mes':
         final mes = int.tryParse(_texto(query['mes']) ?? '') ?? ahora.month;
         final anio = int.tryParse(_texto(query['anio']) ?? '') ?? ahora.year;
@@ -484,11 +490,7 @@ class ActualizacionOptimista {
     }
   }
 
-  static double _num(dynamic valor) {
-    if (valor is num) return valor.toDouble();
-    if (valor is String) return double.tryParse(valor) ?? 0;
-    return 0;
-  }
+  static String _num(dynamic valor) => Dinero.texto(valor);
 
   static String? _texto(dynamic valor) {
     if (valor == null) return null;

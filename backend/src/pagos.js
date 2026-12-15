@@ -1,3 +1,4 @@
+const M = require('./money');
 // Ejecución de pagos automáticos (sección 3). La usan la ruta
 // POST /api/pagos-automaticos/:id/ejecutar y el scheduler.
 //
@@ -130,7 +131,7 @@ async function ejecutarPago(pagoId, { esperada = null } = {}) {
       actualizada_en: ahora,
     };
     const { insertedId } = await transacciones.insertOne(doc, { session });
-    await moverSaldo(cuenta._id, signo(actual.tipo) * monto, session);
+    await moverSaldo(cuenta._id, M.multiplicar(String(signo(actual.tipo)), monto), session);
     const siguiente = await avanzar(pagos, actual, session);
     return { doc: { _id: insertedId, ...doc }, repetida: false, pago: { ...actual, proxima_fecha: siguiente } };
   });

@@ -39,7 +39,7 @@ class _HomeState extends State<Home> {
   IngresosController ingresosController = IngresosController();
   List<CuentaModel> cuentas = [];
   String? selectedCuentaId;
-  double saldoCuenta = 0.0;
+  String saldoCuenta = '0';
   String tipoMoneda = 'USD';
   List<bool> _selections = [false, false, false, false, true];
 
@@ -144,7 +144,7 @@ class _HomeState extends State<Home> {
       orElse: () => cuentas.first,
     );
     setState(() {
-      saldoCuenta = cuentaSeleccionada.saldo;
+      saldoCuenta = cuentaSeleccionada.saldoExacto;
       tipoMoneda = cuentaSeleccionada.tipoMoneda ?? tipoMoneda;
       _selections = [false, false, false, false, true];
     });
@@ -852,7 +852,7 @@ class _HomeState extends State<Home> {
 }
 
 class SaldoDisplay extends StatelessWidget {
-  final double saldoCuenta;
+  final String saldoCuenta;
   final String? divisa;
   final FormatoUtils formatoUtils;
 
@@ -864,11 +864,11 @@ class SaldoDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return saldoCuenta >= 0
+    return !saldoCuenta.startsWith('-')
         ? Text(
             Opciones.habilitarPuntuacion
                 ? '\$ ${formatoUtils.formatNumber(saldoCuenta)} $divisa'
-                : saldoCuenta.toStringAsFixed(2),
+                : saldoCuenta,
             style: const TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -877,8 +877,8 @@ class SaldoDisplay extends StatelessWidget {
           )
         : Text(
             Opciones.habilitarPuntuacion
-                ? '\$ -${formatoUtils.formatNumber(saldoCuenta * (-1))} $divisa'
-                : saldoCuenta.toStringAsFixed(2),
+                ? '\$ -${formatoUtils.formatNumber(saldoCuenta.substring(1))} $divisa'
+                : saldoCuenta,
             style: const TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,

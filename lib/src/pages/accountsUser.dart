@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/controllers/auth_controller.dart';
 import 'package:byls_app/controllers/cuenta_controller.dart';
 import 'package:byls_app/models/cuenta_model.dart';
@@ -40,17 +41,15 @@ class _AccountsUserState extends State<AccountsUser> {
   }
 
 //Función para obtener el saldo total de las cuentas
-  double getSaldoTotal(double suma, int index) {
-    if (index == futureCuenta.length) {
-      return suma;
-    } else {
-      return getSaldoTotal(suma + futureCuenta[index].saldo, index + 1);
-    }
+  String? getSaldoTotal() {
+    if (futureCuenta.map((c) => c.tipoMoneda).toSet().length > 1) return null;
+    try { return futureCuenta.fold<String>('0', (String total, c) => Dinero.sumar(total, c.saldoExacto)); }
+    on FormatException { return null; }
   }
 
   @override
   Widget build(BuildContext context) {
-    var saldo = getSaldoTotal(0.0, 0);
+    var saldo = getSaldoTotal();
     return Scaffold(
       body: Stack(
         children: [
@@ -66,9 +65,9 @@ class _AccountsUserState extends State<AccountsUser> {
                 Padding(
                   padding: const EdgeInsets.only(top: 10.0),
                   child: Text(
-                    Opciones.habilitarPuntuacion
-                        ? 'Saldo total\n\$ ${formatoUtils.formatNumber(saldo)}'
-                        : 'Saldo total\n\$ ${saldo.toStringAsFixed(3)}',
+                    saldo == null
+                        ? 'Consulta los saldos individuales por moneda'
+                        : 'Saldo total\n\$ ${Opciones.habilitarPuntuacion ? formatoUtils.formatNumber(saldo) : saldo}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,
@@ -298,8 +297,8 @@ class _AccountsUserState extends State<AccountsUser> {
                               children: [
                                 Text(
                                   Opciones.habilitarPuntuacion
-                                      ? '\$ ${formatoUtils.formatNumber(futureCuenta[index].saldo)}'
-                                      : '\$ ${futureCuenta[index].saldo}',
+                                      ? '\$ ${formatoUtils.formatNumber(futureCuenta[index].saldoExacto)}'
+                                      : '\$ ${futureCuenta[index].saldoExacto}',
                                   style: const TextStyle(
                                       color: Colors.black,
                                       fontWeight: FontWeight.bold,

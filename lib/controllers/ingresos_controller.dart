@@ -1,3 +1,4 @@
+import 'package:byls_app/utils/dinero.dart';
 import 'package:byls_app/services/api_service.dart';
 
 class IngresosController {
@@ -7,7 +8,7 @@ class IngresosController {
       String idCuenta,
       String descripcion,
       String nombreCategoria,
-      double montoTransaccion,
+      Object montoTransaccion,
       String tipoTransaccion, // 'Ingreso' | 'Gasto'
       DateTime fechaTransaccion,
       {String? idLocal}) async {
@@ -15,7 +16,7 @@ class IngresosController {
       'cuenta_id': idCuenta,
       'descripcion': descripcion,
       'nombre_categoria': nombreCategoria,
-      'monto': montoTransaccion,
+      'monto': Dinero.texto(montoTransaccion),
       'tipo': tipoTransaccion.toLowerCase(),
       'fecha': fechaTransaccion.toUtc().toIso8601String(),
       if (idLocal != null) 'id_local': idLocal,
@@ -26,7 +27,7 @@ class IngresosController {
     String idCuenta,
     String idIngreso,
     String descripcion,
-    double montoTransaccion,
+    Object montoTransaccion,
     String tipoTransaccion,
     DateTime fechaTransaccion,
     String nombreCategoria,
@@ -34,7 +35,7 @@ class IngresosController {
     await ApiService.put('/transacciones/$idIngreso', {
       'cuenta_id': idCuenta,
       'descripcion': descripcion,
-      'monto': montoTransaccion,
+      'monto': Dinero.texto(montoTransaccion),
       'tipo': tipoTransaccion.toLowerCase(),
       'fecha': fechaTransaccion.toUtc().toIso8601String(),
       'nombre_categoria': nombreCategoria,

@@ -298,11 +298,10 @@ class Botones extends StatelessWidget {
               } */
 
               // Crear cuenta
-              print(passwordController.text);
-              print(emailController.text);
               try {
                 await authController.signUpCt(
                     emailController.text, passwordController.text);
+                if (!context.mounted) return;
                 context.go('/app_entry');
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -311,6 +310,7 @@ class Botones extends StatelessWidget {
                   ),
                 );
               } catch (error) {
+                if (!context.mounted) return;
                 final String capturaError = error.toString();
 
                 if (capturaError.contains('missing email or phone')) {
@@ -321,8 +321,8 @@ class Botones extends StatelessWidget {
                 }
 
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Error al crear la cuenta: $capturaError'),
+                  const SnackBar(
+                    content: Text('No se pudo crear la cuenta. Inténtalo de nuevo.'),
                     backgroundColor: Colors.red,
                   ),
                 );

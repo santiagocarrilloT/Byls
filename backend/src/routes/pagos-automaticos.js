@@ -1,8 +1,10 @@
+const { idIntencion } = require('../intencion');
+const M = require('../money');
 // Pagos automáticos (colección transacciones_automaticas): CRUD y ejecución
 // manual. La ejecución programada la hace el scheduler (src/scheduler.js).
 const express = require('express');
 const { getDb } = require('../db');
-const { HttpError, dec, oid, fecha, tipoMovimiento, serializar, ah } = require('../utils');
+const { HttpError, dec, positivo, oid, fecha, tipoMovimiento, serializar, ah } = require('../utils');
 const { cuentaDelUsuario, resolverCategoria } = require('../movimientos');
 const { FRECUENCIAS, proximaOcurrencia, ejecutarPago } = require('../pagos');
 const { invalidar } = require('../cache');
@@ -17,8 +19,7 @@ function frecuencia(valor) {
 }
 
 function montoPositivo(valor) {
-  const m = Number(valor);
-  if (!(m > 0)) throw new HttpError(400, 'monto debe ser mayor que 0');
+  const m = positivo(valor);
   return m;
 }
 
@@ -49,6 +50,9 @@ r.get('/:id', ah(async (req, res) => {
 // La moneda se toma de la cuenta (no se acepta del cliente).
 r.post('/', ah(async (req, res) => {
   const b = req.body;
+  const id = idIntencion(req.uid, 'pago', b.id_local);
+  const previa = await col().findOne({ _id: id, uid: req.uid });
+  if (previa) return res.json(serializar(previa));
   const nombre = nombreRequerido(b.nombre);
   const tipo = tipoMovimiento(b.tipo);
   const monto = montoPositivo(b.monto);
@@ -56,6 +60,7 @@ r.post('/', ah(async (req, res) => {
   const ahora = new Date();
   const inicio = fecha(b.fecha_inicio ?? b.proxima_fecha, 'fecha_inicio');
   const doc = {
+    _id: id,
     uid: req.uid,
     cuenta_id: cuenta._id,
     nombre,
@@ -71,7 +76,14 @@ r.post('/', ah(async (req, res) => {
     creado_en: ahora,
     actualizado_en: ahora,
   };
-  const { insertedId } = await col().insertOne(doc);
+  let insertedId;
+  try { ({ insertedId } = await col().insertOne(doc)); }
+  catch (error) {
+    if (error.code !== 11000) throw error;
+    const repetida = await col().findOne({ _id: id, uid: req.uid });
+    if (!repetida) throw error;
+    return res.json(serializar(repetida));
+  }
   await invalidar('rep', req.uid);
   res.status(201).json(serializar({ _id: insertedId, ...doc }));
 }));

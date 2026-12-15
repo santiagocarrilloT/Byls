@@ -1,3 +1,4 @@
+const M = require('./money');
 // Saldos diarios: snapshot del patrimonio por usuario y día (colección
 // saldos_diarios) y cálculo con aggregation como respaldo/backfill.
 //
@@ -7,7 +8,7 @@
 const { MongoServerError } = require('mongodb');
 const { getDb } = require('./db');
 const { dec, num } = require('./utils');
-const { preferencias, tasaCambio } = require('./movimientos');
+const { preferencias, tasaCambio, convertirMoneda } = require('./movimientos');
 
 const ZONA = process.env.SCHEDULER_TZ || 'America/Bogota';
 const firmado = { $cond: [{ $eq: ['$tipo', 'ingreso'] }, '$monto_base', { $multiply: ['$monto_base', -1] }] };
@@ -48,10 +49,10 @@ async function patrimonio(uid) {
   const db = getDb();
   const { moneda_principal: monedaPrincipal } = await preferencias(uid);
   const cuentas = await db.collection('cuentas').find({ uid }).toArray();
-  let total = 0;
+  let total = '0';
   for (const c of cuentas) {
-    const tasa = await tasaCambio(c.moneda, monedaPrincipal);
-    total += num(c.saldo) * (tasa ?? 1);
+    const cambio = await convertirMoneda(num(c.saldo), c.moneda, monedaPrincipal);
+    total = M.serializar(M.sumar(total, cambio.monto));
   }
   return { total: dec(total), moneda: monedaPrincipal };
 }
@@ -99,10 +100,11 @@ async function saldoDiarioCalculado(uid, { desde = null, zona = ZONA } = {}) {
   const db = getDb();
   const { moneda_principal: monedaPrincipal } = await preferencias(uid);
   const cuentas = await db.collection('cuentas').find({ uid }).toArray();
-  let inicial = 0;
+  let inicial = '0';
   for (const c of cuentas) {
     const tasa = await tasaCambio(c.moneda, monedaPrincipal);
-    inicial += num(c.saldo_inicial) * (tasa ?? 1);
+    if (c.moneda !== monedaPrincipal && tasa === null) throw new Error('Valoración histórica no verificable sin tasa');
+    inicial = M.serializar(M.sumar(inicial, tasa === null ? num(c.saldo_inicial) : M.convertirDirecta(num(c.saldo_inicial), tasa)));
   }
 
   const filas = await db
@@ -116,7 +118,7 @@ async function saldoDiarioCalculado(uid, { desde = null, zona = ZONA } = {}) {
     .toArray();
 
   return filas
-    .map((f) => ({ fecha: f._id, total: inicial + num(f.acumulado) }))
+    .map((f) => ({ fecha: f._id, total: M.serializar(M.sumar(inicial, num(f.acumulado))) }))
     .filter((f) => !desde || f.fecha >= desde);
 }
 

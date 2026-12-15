@@ -18,14 +18,14 @@ void main() {
 
   test('guarda y lee con marca de tiempo', () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'_id': 'c1', 'saldo': 100},
+      {'_id': 'c1', 'saldo': '100'},
     ]);
 
     final entrada = await AlmacenLocal.leer('/cuentas', null);
 
     expect(entrada, isNotNull);
     expect(entrada!.datos, [
-      {'_id': 'c1', 'saldo': 100},
+      {'_id': 'c1', 'saldo': '100'},
     ]);
     expect(entrada.ts, greaterThan(0));
   });
@@ -52,25 +52,25 @@ void main() {
   test('mutar alcanza la ruta y sus subrutas pero no rutas parecidas',
       () async {
     await AlmacenLocal.guardar('/cuentas', null, [
-      {'saldo': 10.0},
+      {'saldo': '10'},
     ]);
-    await AlmacenLocal.guardar('/cuentas/c1/saldo', null, {'saldo': 10.0});
+    await AlmacenLocal.guardar('/cuentas/c1/saldo', null, {'saldo': '10'});
     await AlmacenLocal.guardar('/cuentas-viejas', null, [
-      {'saldo': 10.0},
+      {'saldo': '10'},
     ]);
 
     await AlmacenLocal.mutar('/cuentas', (clave, datos) {
-      if (datos is List) datos.first['saldo'] = 99.0;
-      if (datos is Map) datos['saldo'] = 99.0;
+      if (datos is List) datos.first['saldo'] = '99';
+      if (datos is Map) datos['saldo'] = '99';
     });
 
     expect((await AlmacenLocal.leer('/cuentas', null))!.datos, [
-      {'saldo': 99.0},
+      {'saldo': '99'},
     ]);
     expect((await AlmacenLocal.leer('/cuentas/c1/saldo', null))!.datos,
-        {'saldo': 99.0});
+        {'saldo': '99'});
     expect((await AlmacenLocal.leer('/cuentas-viejas', null))!.datos, [
-      {'saldo': 10.0},
+      {'saldo': '10'},
     ]);
   });
 

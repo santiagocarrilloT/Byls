@@ -334,6 +334,7 @@ const COLECCION_USUARIOS = {
       _id: { bsonType: 'objectId' },
       email: { bsonType: 'string', pattern: '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$' },
       password_hash: { bsonType: 'string' },
+      session_version: { bsonType: 'int', minimum: 0 },
       codigo_recuperacion_hash: { bsonType: ['string', 'null'] },
       codigo_recuperacion_expira: { bsonType: ['date', 'null'] },
       creado_en: { bsonType: 'date' },
