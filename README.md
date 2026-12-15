@@ -117,7 +117,8 @@ flutter build web --release --no-web-resources-cdn --dart-define=API_URL=https:/
 Artefacto web: `build/web/` (ignorado por Git). `API_URL` se fija al compilar;
 servir un release sin esa variable o apuntarlo a HTTP no permite usar la API.
 `--no-web-resources-cdn` incluye CanvasKit local para esta demostración.
-Android no está verificado: falta el SDK; no se requiere APK para esta entrega.
+La compilación Android debug se describe al final de este README; la prueba física
+requiere un celular conectado y autorizado.
 
 ## Demostración web local con HTTPS
 
@@ -198,3 +199,75 @@ El permiso se pasa al formulario sin guardarlo en la cola ni en SharedPreference
 no se convierte en una sesión de usuario. Ctrl+C elimina la base desechable, incluidos sus usuarios.
 Para probar, usar exclusivamente `byls-integration-v2.sh`; nunca `npm test` con el
 `.env` real. Las pruebas Flutter simulan el transporte y no conectan a Atlas.
+
+
+## APK Android para demostración en un celular
+
+Usar Android SDK Command-line Tools, Platform Tools, plataforma Android 36,
+Build Tools 36.0.0 y NDK 28.2.13676358. El wrapper del proyecto selecciona
+Gradle 9.3.1; no se necesita Android Studio ni un emulador. Java debe ser
+compatible con ese wrapper (el entorno dispone de OpenJDK 25). Flutter debe
+estar en el PATH; en el entorno de entrega está en
+`/tmp/byls-flutter-3.47.7/bin/flutter`. Algunos plugins también requieren la
+plataformas Android 34 y 35, que Gradle instala al compilar con las licencias aceptadas.
+
+Desde la raíz, con el celular y computador en la misma red Wi-Fi:
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+# En equipos con memoria limitada, como el de esta entrega:
+export GRADLE_OPTS="-Dorg.gradle.workers.max=1 -Dorg.gradle.jvmargs=-Xmx1536m"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+# Consultar la IP Wi-Fi actual del computador:
+ip -4 route get 1.1.1.1
+# Esta demostración utiliza el puerto 3001; el 3000 ya estaba ocupado.
+(cd backend && NODE_ENV=development SCHEDULER=off PORT=3001 npm start)
+# En otra terminal, con la IP actual de este equipo:
+flutter build apk --debug --no-pub \
+  --target-platform android-arm,android-arm64 \
+  --dart-define=API_URL=http://192.168.101.12:3001/api
+```
+
+El backend carga `backend/.env`; esas credenciales no son recursos de Flutter y
+no deben copiarse al APK. El celular usa la IP del computador, no `localhost`
+ni `10.0.2.2`. Comprobar desde su navegador
+`http://192.168.101.12:3001/salud`. Si cambia la IP, recompilar con la nueva.
+Mantener `SCHEDULER=off`; no ejecutar inicializadores ni pruebas destructivas
+sobre Atlas. La recuperación por consola sigue reservada a la demo desechable.
+
+APK debug generado y firmado: **118028915 bytes (112.6 MiB)**, ARM de 32 y 64
+bits, Android 7/API 24 o superior. Se comprobaron el permiso de Internet, HTTP
+solo en debug, la URL de API compilada y la ausencia de `.env`, URI, contraseñas
+de MongoDB/Redis y `JWT_SECRET` del servidor. No había celular USB conectado:
+la instalación y el recorrido físico siguen pendientes.
+
+Artefacto: `build/app/outputs/flutter-apk/app-debug.apk`. En este entorno, para
+evitar la cuota y el uso de RAM de `/tmp`, `build` es un enlace local a
+`~/.cache/byls-build-20261215`; conserva también los artefactos web anteriores.
+El enlace y los artefactos están ignorados por Git.
+Activar depuración USB y aceptar la autorización del computador en el celular:
+
+```bash
+adb devices -l
+# Solo cuando aparezca con estado device:
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+adb shell am start -n com.example.byls_app/.MainActivity
+```
+
+También puede copiarse el APK al celular e instalarlo autorizando esa fuente.
+El manifiesto debug permite HTTP y el cliente solo lo admite para destinos
+locales/privados; release conserva HTTP deshabilitado y exige API HTTPS.
+
+Para generar posteriormente release, fijar `API_URL` a la dirección HTTPS real
+acordada por el equipo, sin credenciales de MongoDB, Redis ni secretos JWT:
+
+```bash
+flutter build apk --release \
+  --dart-define=API_URL="${API_URL:?Define la URL HTTPS real del backend}"
+```
+
+La configuración actual firma release con la clave debug para demostración
+académica; no constituye una publicación en Google Play. El backend de producción
+requiere `NODE_ENV=production` y terminación TLS; `TRUST_PROXY=loopback` únicamente
+con un proxy local controlado.
