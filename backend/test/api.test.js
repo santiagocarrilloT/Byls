@@ -34,6 +34,9 @@ async function sembrarTasa(origen, destino, tasa) {
 test.before(async () => {
   if (process.env.BYLS_TEST_GUARD !== '1' || !require('./helpers/mongo-aislado.cjs').guardasActivas()) throw new Error('Usa exclusivamente byls-integration-v2.sh con sus guardas activas');
   await connect();
+  await require('../src/password_recovery').registrarAislamiento(getDb(), {
+    uri: process.env.MONGODB_URI, base: process.env.MONGODB_DB, replica: 'bylsTestRs', proceso: process.env.BYLS_TEST_PROCESS_ID,
+  });
   await getDb().dropDatabase();
   const { execFileSync } = require('node:child_process');
   execFileSync(process.execPath, [require.resolve('../scripts/init-db.js')], { env: process.env, stdio: 'ignore' });
@@ -638,4 +641,89 @@ test('reintentos simultáneos conservan una intención financiera y de programac
   const a = await api('POST', '/pagos-automaticos', cuerpo);
   const b = await api('POST', '/pagos-automaticos', cuerpo);
   assert.equal(a.status, 201); assert.equal(b.status, 200); assert.equal(a.json._id, b.json._id);
+});
+
+test('recuperación demo aislada: códigos, permisos restringidos, vencimiento y sesiones', async () => {
+  const recovery = require('../src/password_recovery');
+  const envAnterior = process.env.PASSWORD_RECOVERY_DEMO;
+  const originalLog = console.log;
+  const codigos = [];
+  console.log = (...args) => {
+    const m = /^\[recuperacion-demo\] Código temporal \(5 minutos\): (\d{6})$/.exec(args[0]);
+    if (m) codigos.push(m[1]); else originalLog(...args);
+  };
+  const email = 'recuperacion@ejemplo.test';
+  const collection = getDb().collection('usuarios');
+  async function pedir(correo = email) {
+    const r = await api('POST', '/auth/recuperar', { email: correo }, null);
+    assert.equal(r.status, 200); assert.equal(r.json.token, undefined);
+    return { respuesta: r, codigo: codigos.at(-1) };
+  }
+  const verificar = codigo => api('POST', '/auth/verificar-codigo', { email, codigo }, null);
+  const cambiar = (permiso, nueva = 'restablecida123') => api('POST', '/auth/restablecer-password', { permiso, nueva, confirmacion: nueva }, null);
+  try {
+    process.env.PASSWORD_RECOVERY_DEMO = 'true';
+    // El permiso no existe fuera del ejecutor: ni en producción ni al cambiar destino.
+    const entorno = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    assert.equal(await recovery.permitida(), false);
+    assert.equal((await api('POST', '/auth/recuperar', { email }, null)).status, 400, 'HTTP también permanece prohibido en producción');
+    assert.equal(codigos.length, 0);
+    process.env.NODE_ENV = entorno;
+    const uri = process.env.MONGODB_URI;
+    process.env.MONGODB_URI = 'mongodb://127.0.0.1:1/finanzas';
+    assert.equal(await recovery.permitida(), false);
+    assert.equal((await api('POST', '/auth/recuperar', { email }, null)).status, 503);
+    process.env.MONGODB_URI = uri;
+    assert.equal(await recovery.permitida(), true);
+
+    const registro = await api('POST', '/auth/registro', { email, password: 'original123' }, null);
+    assert.equal(registro.status, 201);
+    const tokenAnterior = registro.json.token;
+    const { respuesta, codigo } = await pedir();
+    assert.deepEqual((await pedir('desconocido@ejemplo.test')).respuesta, respuesta);
+    const guardado = await collection.findOne({ email });
+    assert.notEqual(guardado.codigo_recuperacion_hash, codigo);
+    assert.ok(await require('bcryptjs').compare(codigo, guardado.codigo_recuperacion_hash));
+    assert.ok(guardado.codigo_recuperacion_expira.getTime() - Date.now() <= 300000);
+    const permiso = await verificar(codigo);
+    assert.equal(permiso.status, 200); assert.match(permiso.json.permiso, /^[0-9a-f]{64}$/);
+    assert.equal(permiso.json.token, undefined); assert.equal(permiso.json.usuario, undefined);
+    const usado = await collection.findOne({ email });
+    assert.notEqual(usado.recuperacion_permiso_hash, permiso.json.permiso);
+    assert.equal((await api('GET', '/cuentas', null, permiso.json.permiso)).status, 401);
+    assert.equal((await api('POST', '/auth/cambiar-password', { nueva: 'prohibida123' }, permiso.json.permiso)).status, 401);
+    assert.equal((await verificar(codigo)).status, 400, 'código de un solo uso');
+    assert.equal((await cambiar(permiso.json.permiso)).status, 200);
+    assert.equal((await cambiar(permiso.json.permiso)).status, 400, 'permiso de un solo uso');
+    assert.equal((await api('GET', '/cuentas', null, tokenAnterior)).status, 401);
+    assert.equal((await api('POST', '/auth/login', { email, password: 'original123' }, null)).status, 401);
+    assert.equal((await api('POST', '/auth/login', { email, password: 'restablecida123' }, null)).status, 200);
+    const nuevo = await collection.findOne({ email });
+    assert.equal(nuevo.session_version, 1);
+    assert.ok(await require('bcryptjs').compare('restablecida123', nuevo.password_hash));
+
+    const segundo = await pedir();
+    const incorrecto = segundo.codigo === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) assert.equal((await verificar(incorrecto)).status, 400);
+    assert.equal((await collection.findOne({ email })).recuperacion_intentos, 5);
+    assert.equal((await verificar(segundo.codigo)).status, 400, 'máximo cinco intentos');
+    const vencido = await pedir();
+    await collection.updateOne({ email }, { $set: { codigo_recuperacion_expira: new Date(0) } });
+    assert.equal((await verificar(vencido.codigo)).status, 400);
+    const paralelo = await pedir();
+    const simultaneos = await Promise.all([verificar(paralelo.codigo), verificar(paralelo.codigo)]);
+    assert.deepEqual(simultaneos.map(r => r.status).sort(), [200, 400]);
+    const ganador = simultaneos.find(r => r.status === 200).json.permiso;
+    await collection.updateOne({ email }, { $set: { recuperacion_permiso_expira: new Date(0) } });
+    assert.equal((await cambiar(ganador)).status, 400, 'permiso vencido');
+    const reemplazo = await pedir();
+    const permisoViejo = (await verificar(reemplazo.codigo)).json.permiso;
+    await pedir();
+    assert.equal((await cambiar(permisoViejo)).status, 400, 'nueva solicitud invalida el permiso anterior');
+    assert.equal((await cambiar(registro.json.token)).status, 400, 'un JWT normal no es un permiso de recuperación');
+  } finally {
+    if (envAnterior === undefined) delete process.env.PASSWORD_RECOVERY_DEMO; else process.env.PASSWORD_RECOVERY_DEMO = envAnterior;
+    console.log = originalLog;
+  }
 });

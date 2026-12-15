@@ -64,14 +64,7 @@ r.get('/yo', autenticar, ah(async (req, res) => {
   res.json({ id: req.uid, email: req.email });
 }));
 
-// BYLS-H02: no hay un canal de entrega verificado. Fallar de forma cerrada,
-// incluso para códigos legados vigentes: no consultar usuarios, generar códigos,
-// validar secretos ni emitir sesiones. No habilitar hasta completar el flujo seguro.
-const recuperacionNoDisponible = (_req, res) => res.status(503).json({
-  error: 'La recuperación de contraseña no está disponible: falta un canal de entrega verificado.',
-});
-r.post('/recuperar', recuperacionNoDisponible);
-r.post('/verificar-codigo', recuperacionNoDisponible);
+require('../password_recovery').rutas(r, { limpiarEmail, validarPassword });
 
 // POST /api/auth/cambiar-password { nueva } (requiere sesión)
 r.post('/cambiar-password', autenticar, ah(async (req, res) => {

@@ -19,6 +19,7 @@ function cargarRutas() {
   };
   const dependencias = {
     express: { Router: () => router },
+    '../password_recovery': require('../src/password_recovery'),
     '../auth_limiter': (_req, _res, next) => next(),
     bcryptjs: { hash: prohibido('bcrypt'), compare: prohibido('bcrypt') },
     '../db': { getDb: prohibido('db') },
@@ -46,6 +47,7 @@ function cargarRutas() {
       json(valor) { respuesta.body = JSON.parse(JSON.stringify(valor)); return this; },
     };
     for (const handler of handlers) {
+      if (respuesta.body) break;
       await handler({ body: cuerpo }, res, (error) => { if (error) throw error; });
     }
     return respuesta;
@@ -98,4 +100,21 @@ test('verificaciones simultáneas no emiten tokens ni producen efectos', async (
     assert.equal(r.body.usuario, undefined);
   }
   sinEfectos(efectos);
+});
+
+test('una variable por sí sola no habilita recuperación, tampoco en producción o bases compartidas', async () => {
+  const recovery = require('../src/password_recovery');
+  const anteriores = { PASSWORD_RECOVERY_DEMO: process.env.PASSWORD_RECOVERY_DEMO, NODE_ENV: process.env.NODE_ENV };
+  try {
+    process.env.PASSWORD_RECOVERY_DEMO = 'true';
+    for (const env of ['production', 'development', 'test', undefined]) {
+      if (env) process.env.NODE_ENV = env; else delete process.env.NODE_ENV;
+      assert.equal(await recovery.permitida(), false);
+    }
+    const opciones = { uri: 'mongodb://127.0.0.1:27017/finanzas', base: 'finanzas', replica: 'bylsTestRs', proceso: 'a'.repeat(24) };
+    process.env.NODE_ENV = 'development';
+    await assert.rejects(recovery.registrarAislamiento({ databaseName: 'finanzas' }, opciones), /aislamiento no autorizado/);
+  } finally {
+    for (const [k,v] of Object.entries(anteriores)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
 });

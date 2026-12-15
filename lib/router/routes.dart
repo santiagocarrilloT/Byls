@@ -31,6 +31,9 @@ import 'package:go_router/go_router.dart';
 class CustomRoutes {
   late final String matchedLocation;
   static String? _proteger(BuildContext context, GoRouterState state) {
+    if (state.uri.path == '/restablecerPassword') {
+      return state.extra is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(state.extra as String) ? null : '/signIn';
+    }
     const publicas = {'/signIn', '/signUp', '/resetPass'};
     return !Sesion.activa && !publicas.contains(state.uri.path) ? '/signIn' : null;
   }
@@ -93,6 +96,10 @@ class CustomRoutes {
         key: state.pageKey,
         child: const ResetPass(),
       ),
+    ),
+    GoRoute(
+      path: '/restablecerPassword',
+      builder: (context, state) => NewPassword(permisoRecuperacion: state.extra as String),
     ),
     GoRoute(
       path: '/newPass',

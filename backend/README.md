@@ -29,6 +29,7 @@ exportadas. Nunca versionar este archivo ni usar credenciales reales en pruebas.
 | `SCHEDULER_TZ` | Zona horaria contable del scheduler. |
 | `MONEDA_BASE_DEFECTO` | Moneda contable predeterminada, COP si no se configura. Mantener estable. |
 | `FRANKFURTER_API_URL` | Proveedor controlado por servidor; por defecto HTTPS oficial. Stub loopback solo en pruebas. |
+| `PASSWORD_RECOVERY_DEMO` | Solo `true` en el ejecutor desechable autorizado; deshabilitado por defecto, en producción y en el backend normal. |
 | `ALLOW_DEV_AUTH` | No usar en entrega. Proveedores alternativos requieren `development` y valor `true`. |
 
 No abrir Atlas a todas las IP como solución de instalación. No ejecutar migraciones
@@ -50,7 +51,8 @@ backend; recibe 400 en lugar de perder precisión silenciosamente.
 | --- | --- |
 | `/auth/registro`, `/auth/login` | Públicos, límite 20 intentos/IP/ruta/minuto en memoria. |
 | `/auth/yo`, `/auth/cambiar-password` | JWT versionado y usuario existente. Cambiar contraseña incrementa versión atómicamente. |
-| `/auth/recuperar`, `/auth/verificar-codigo` | 503 uniforme, sin códigos ni sesiones. |
+| `/auth/recuperar`, `/auth/verificar-codigo` | 503 por defecto; códigos de 5 minutos y permisos restringidos solo en demo aislada. |
+| `/auth/restablecer-password` | Consume permiso de un solo uso; cambia contraseña y revoca sesiones. Nunca emite JWT. |
 | `/cuentas` | CRUD; ajuste de saldo transaccional; no cambia moneda existente. |
 | `/transacciones` | Ingresos/gastos positivos; reversiones exactas; transferencias se gestionan por su recurso. |
 | `/transferencias` | Débito/crédito atómicos, importes por cada moneda y reversión almacenada. |
@@ -83,8 +85,8 @@ invalida todas las sesiones, incluida la que solicitó el cambio. Login convenci
 sigue disponible. El límite de intentos vive en cada proceso y no sustituye una
 protección compartida para despliegues de múltiples instancias.
 
-No habilitar Firebase/dev en una entrega. No existe recuperación por correo segura
-configurada. La integridad de registros históricos previamente degradados no puede
+No habilitar Firebase/dev en una entrega. No existe recuperación por correo configurada. La recuperación por consola es
+exclusiva del ejecutor aislado; consultar el README principal. La integridad de registros históricos previamente degradados no puede
 reconstruirse por suposiciones. No se alteran esos registros automáticamente.
 
 ## Pruebas

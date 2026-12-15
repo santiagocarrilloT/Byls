@@ -70,8 +70,9 @@ un proxy local autorizado puede usar `TRUST_PROXY=loopback`.
   el aislamiento lógico por usuario no sustituye cifrado del dispositivo.
 - Sin conexión, las transferencias requieren cuentas conocidas de la **misma moneda**.
   Transferencias entre monedas distintas requieren red y cotizaciones verificables.
-- Recuperación de contraseña, escritura manual de tasas, conversión masiva de cuentas
-  y cambio de moneda contable están explícitamente deshabilitados.
+- La recuperación de contraseña está deshabilitada por defecto y en producción;
+  solo se habilita en la demostración aislada descrita abajo. La escritura manual
+  de tasas, conversión masiva y cambio de moneda contable siguen deshabilitados.
 - El gráfico histórico patrimonial no ofrece snapshots antiguos no verificables.
   El resumen y reportes de movimientos continúan disponibles; una mezcla histórica
   de monedas base se rechaza explícitamente, sin inventar conversiones.
@@ -157,3 +158,43 @@ Cerrar sesión y volver a entrar conserva los datos durante la ejecución.
 efímeros y no se conservan al detener MongoDB.** El ejecutor no llama `dropDatabase()`.
 Las pruebas destructivas siguen ejecutándose exclusivamente mediante
 `byls-integration-v2.sh`, nunca contra este servidor de demostración.
+
+
+## Recuperación de contraseña en demostración aislada
+
+No requiere correo ni servicios externos. Está deshabilitada por defecto. Para
+habilitarla, compila el frontend como se indica arriba y, desde la raíz, ejecuta:
+
+```bash
+NODE_ENV=development PASSWORD_RECOVERY_DEMO=true node tool/demo-local.cjs
+# Abrir https://localhost:8443 y aceptar el certificado únicamente para localhost.
+```
+
+Este ejecutor ignora `.env`, crea MongoDB nuevo con tmpfs y replica set, verifica
+la identidad del proceso y la base vacía, y solo entonces autoriza la recuperación.
+La variable sola **no habilita** el backend normal (`npm start`), Atlas ni bases
+compartidas. `NODE_ENV=production` nunca permite este modo. No cambiar las guardas
+ni reutilizar credenciales del equipo. Sin la variable, la demo sigue usando su
+modo HTTPS de producción y la recuperación devuelve 503.
+
+1. Registra un usuario ficticio en esa demo; después cierra sesión.
+2. Pulsa «¿Olvidaste tu contraseña?» e introduce el correo del usuario ficticio.
+3. Copia el código de seis dígitos mostrado en la consola del ejecutor e introdúcelo
+   en el diálogo. Los correos desconocidos reciben la misma respuesta y un código
+   ficticio en consola; no se informa si están registrados.
+4. Introduce y confirma una contraseña nueva; vuelve a iniciar sesión normalmente.
+
+El código vence a los cinco minutos, se guarda con bcrypt, admite cinco intentos
+como máximo y solo puede verificarse una vez. La verificación entrega un permiso
+aleatorio de un solo uso, almacenado con hash, que vence al mismo tiempo que el
+código y sirve exclusivamente para `POST /api/auth/restablecer-password`.
+No es un JWT ni inicia sesión. El restablecimiento usa bcrypt, incrementa
+`session_version` e invalida las sesiones anteriores. Una nueva solicitud invalida
+los códigos y permisos anteriores. Los tres endpoints reutilizan el limitador de
+autenticación. No se muestran contraseñas en consola.
+
+Los endpoints existentes son `/api/auth/recuperar` y `/api/auth/verificar-codigo`.
+El permiso se pasa al formulario sin guardarlo en la cola ni en SharedPreferences;
+no se convierte en una sesión de usuario. Ctrl+C elimina la base desechable, incluidos sus usuarios.
+Para probar, usar exclusivamente `byls-integration-v2.sh`; nunca `npm test` con el
+`.env` real. Las pruebas Flutter simulan el transporte y no conectan a Atlas.

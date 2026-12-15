@@ -8,6 +8,8 @@ const https = require('node:https');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 
+const recuperacionDemo = process.env.PASSWORD_RECOVERY_DEMO === 'true';
+assert.ok(!recuperacionDemo || process.env.NODE_ENV !== 'production', 'Recuperación demo prohibida en producción');
 const repo = path.resolve(__dirname, '..');
 const run = fs.mkdtempSync(path.join(os.tmpdir(), 'byls-demo-'));
 const name = path.basename(run).toLowerCase();
@@ -42,7 +44,7 @@ async function main() {
   // Se ignoran completamente las variables de servicios del entorno y .env.
   for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, clean, {
-    NODE_ENV: 'production', AUTH_PROVIDER: 'mongo', REDIS_URL: '', SCHEDULER: 'off',
+    NODE_ENV: recuperacionDemo ? 'development' : 'production', PASSWORD_RECOVERY_DEMO: recuperacionDemo ? 'true' : 'false', AUTH_PROVIDER: 'mongo', REDIS_URL: '', SCHEDULER: 'off',
     MONEDA_BASE_DEFECTO: 'COP', TZ: 'America/Bogota', SCHEDULER_TZ: 'America/Bogota',
     JWT_SECRET: crypto.randomBytes(32).toString('hex'), MONGODB_DB: name.replaceAll('-', '_'),
     FRANKFURTER_API_URL: 'http://127.0.0.1:1/v2',
@@ -94,6 +96,9 @@ async function main() {
   assert.equal(hello.setName, 'bylsDemoRs');
   assert.ok(hello.isWritablePrimary);
   assert.equal((await db.listCollections().toArray()).length, 0, 'La base debe ser nueva');
+  if (recuperacionDemo) await require(path.join(repo, 'backend/src/password_recovery')).registrarAislamiento(db, {
+    uri: process.env.MONGODB_URI, base: process.env.MONGODB_DB, replica: 'bylsDemoRs', proceso: identity,
+  });
   execFileSync(process.execPath, [path.join(repo, 'backend/scripts/init-db.js')], { env: process.env, stdio: 'inherit' });
   await require(path.join(repo, 'backend/src/readiness')).verificarEstructura(db);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '7',
@@ -108,7 +113,7 @@ async function main() {
   server = https.createServer({ key: fs.readFileSync(path.join(run, 'key.pem')), cert: fs.readFileSync(path.join(run, 'cert.pem')) }, app);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(8443, '127.0.0.1', resolve); });
   fs.writeFileSync(path.join(run, 'ready.json'), JSON.stringify({ url: 'https://localhost:8443', pid: process.pid, cid, database: process.env.MONGODB_DB, processId: identity }));
-  console.log(`LISTO: https://localhost:8443 — API /api, NODE_ENV=production, TLS real, datos exclusivos COP.`);
+  console.log(`LISTO: https://localhost:8443 — API /api, NODE_ENV=${process.env.NODE_ENV}, TLS real, datos exclusivos COP.`);
   console.log(`Certificado local autofirmado: ${run}/cert.pem. Aceptarlo solo para localhost en esta demostración.`);
   console.log(`Sin cotizaciones externas, Redis ni scheduler. Ctrl+C detiene y elimina el MongoDB efímero. Evidencias: ${run}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); }));

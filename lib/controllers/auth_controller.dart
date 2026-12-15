@@ -7,7 +7,7 @@ import 'package:byls_app/services/sesion.dart';
 // "usuarios") y el backend entrega un token JWT.
 class AuthController {
   static const String recuperacionNoDisponible =
-      'La recuperación de contraseña no está disponible: falta un canal de entrega verificado.';
+      'La recuperación de contraseña solo está disponible en una demostración local aislada habilitada.';
 
   Future<void> signInCt(String email, String password) async {
     final r = await ApiService.post(
@@ -30,14 +30,25 @@ class AuthController {
     await Sesion.cerrar();
   }
 
-  // BYLS-H02: deshabilitado hasta contar con un canal verificado. No enviar
-  // credenciales ni aceptar respuestas de recuperación como sesiones normales.
   Future<void> resetPasswordCt(String email) async {
-    throw ApiException(503, recuperacionNoDisponible);
+    await ApiService.post('/auth/recuperar', {'email': email.trim()});
   }
 
-  Future<bool> verifyOTPandChangePassword(String otp, String email) async {
-    throw ApiException(503, recuperacionNoDisponible);
+  // El permiso es opaco y solo sirve para restablecer, nunca se guarda como sesión.
+  Future<String> verifyOTPandChangePassword(String otp, String email) async {
+    final r = await ApiService.post('/auth/verificar-codigo',
+        {'email': email.trim(), 'codigo': otp});
+    final permiso = r is Map ? r['permiso'] : null;
+    if (permiso is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(permiso)) {
+      throw ApiException(400, 'Respuesta de recuperación inválida');
+    }
+    return permiso;
+  }
+
+  Future<void> restablecerPasswordCt(String permiso, String nueva, String confirmacion) async {
+    await ApiService.post('/auth/restablecer-password',
+        {'permiso': permiso, 'nueva': nueva, 'confirmacion': confirmacion});
+    await signOutCt();
   }
 
   Future<void> updatePasswordCt(String newPassword) async {
