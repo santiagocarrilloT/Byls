@@ -9,7 +9,6 @@ import 'package:byls_app/models/cuenta_model.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:byls_app/models/categorias.dart'; // Importamos las categorías predeterminadas
 
@@ -199,12 +198,10 @@ class _TransaccionState extends State<Transaccion> {
                     TextField(
                       style: const TextStyle(color: Colors.white),
                       controller: _cantidadController,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: <TextInputFormatter>[
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
                         labelText: 'Valor',
+                        helperText: ImporteFormulario.ayuda,
                         labelStyle: const TextStyle(color: Colors.white),
                         prefixIcon: const Icon(Icons.attach_money,
                             color: Color(0xFF00BFA5)),
@@ -496,7 +493,7 @@ class _TransaccionState extends State<Transaccion> {
                           final monto = ImporteFormulario.interpretarExacto(_cantidadController.text);
                           if (monto == null || Dinero.comparar(monto, '0') <= 0) {
                             aviso(
-                                'Escribe el monto solo con números (ej. 100000)',
+                                ImporteFormulario.ayuda,
                                 Colors.orange);
                             return;
                           }

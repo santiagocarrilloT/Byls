@@ -2,6 +2,11 @@
 import 'package:byls_app/models/cuenta_model.dart';
 import 'package:byls_app/models/icon_model.dart';
 import 'package:byls_app/models/presupuesto_model.dart';
+import 'package:byls_app/models/transacciones_model.dart';
+import 'package:byls_app/controllers/auth_controller.dart';
+import 'package:byls_app/src/pages/transaccion.dart';
+import 'package:byls_app/src/pages/transaccion_edit.dart';
+import 'package:byls_app/src/pages/transfer_accounts.dart';
 import 'package:byls_app/services/api_service.dart';
 import 'package:byls_app/services/sesion.dart';
 import 'package:byls_app/src/pages/accountsForm.dart';
@@ -11,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
 
 void main() {
   late List<Map<String, dynamic>> escrituras;
@@ -40,6 +46,13 @@ void main() {
       'frecuencia_hormiga_minima': 3, 'porcentaje_alerta_presupuesto': 80,
     };
     ApiService.transporte = (metodo, ruta, {query, cuerpo}) async {
+      if (metodo == 'GET' && ruta == '/cuentas') {
+        return [
+          {'_id': 'c1', 'nombre_cuenta': 'Origen', 'saldo': '1000.10', 'moneda': 'COP'},
+          {'_id': 'c2', 'nombre_cuenta': 'Destino', 'saldo': '0', 'moneda': 'COP'},
+        ];
+      }
+      if (metodo == 'GET' && ruta == '/transacciones') return [];
       if (metodo == 'GET' && ruta == '/categorias') {
         return [
           {'_id': 'cat1', 'nombre_categoria': 'Comida', 'tipo_categoria': 'gasto',
@@ -54,6 +67,7 @@ void main() {
         if (ruta == '/presupuestos/p1') return {...presupuesto, ...?cuerpo};
         if (ruta == '/preferencias') return {...preferencias, ...?cuerpo};
         if (ruta == '/cuentas' || ruta == '/cuentas/c1') return {'ok': true};
+        if (ruta == '/transacciones' || ruta == '/transacciones/t1' || ruta == '/transferencias') return {'ok': true};
       }
       throw StateError('Solicitud inesperada: $metodo $ruta');
     };
@@ -79,7 +93,10 @@ void main() {
       GoRoute(path: '/presupuestos', builder: (_, __) => const Scaffold()),
     ]);
     addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpWidget(Provider<AuthController>(
+      create: (_) => AuthController(),
+      child: MaterialApp.router(routerConfig: router),
+    ));
     await tester.pumpAndSettle();
   }
 
@@ -94,6 +111,51 @@ void main() {
       idCuenta: 'c1', uid: 'u1', nombreCuenta: 'Original', saldo: saldo,
       tipoMoneda: moneda,
       icono: IconsByls.colecctionIcons.first['nombre'] as String);
+
+  testWidgets('movimiento conserva el punto decimal al escribir y enviar', (tester) async {
+    await montar(tester, const Transaccion());
+    await tester.enterText(campo('Valor'), '200.25');
+    expect(tester.widget<TextField>(campo('Valor')).controller!.text, '200.25');
+    await tester.tap(find.text('Casa'));
+    await guardar(tester, 'Guardar Transacción');
+    expect(escrituras.single['cuerpo']['monto'], '200.25');
+  });
+
+  testWidgets('movimiento rechaza separadores ambiguos sin eliminar caracteres', (tester) async {
+    await montar(tester, const Transaccion());
+    await tester.enterText(campo('Valor'), '1,25');
+    expect(tester.widget<TextField>(campo('Valor')).controller!.text, '1,25');
+    await tester.tap(find.text('Casa'));
+    await guardar(tester, 'Guardar Transacción');
+    expect(escrituras, isEmpty);
+  });
+
+  testWidgets('edición conserva y envía los decimales del movimiento', (tester) async {
+    await montar(tester, TransaccionEdit(transaccion: IncomeModel(
+      idTransaccion: 't1', idCuenta: 'c1', montoTransaccion: '50.15',
+      tipoTransaccion: 'Gasto', fechaTransaccion: DateTime(2026, 12, 14),
+      descripcion: 'Prueba', nombreCategoria: 'Casa',
+    )));
+    expect(tester.widget<TextField>(campo('Valor')).controller!.text, '50.15');
+    await tester.enterText(campo('Valor'), '60.15');
+    expect(tester.widget<TextField>(campo('Valor')).controller!.text, '60.15');
+    await guardar(tester, 'Editar Transacción');
+    expect(escrituras.single['cuerpo']['monto'], '60.15');
+  });
+
+  testWidgets('transferencia conserva y envía el importe decimal exacto', (tester) async {
+    await montar(tester, const TransferAccounts());
+    await tester.enterText(campo('Cantidad COP'), '100.05');
+    expect(tester.widget<TextField>(campo('Cantidad COP')).controller!.text, '100.05');
+    await tester.enterText(campo('Descripción'), 'Transferencia exacta');
+    await tester.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Destino').last);
+    await tester.pumpAndSettle();
+    await guardar(tester, 'Transferir');
+    expect(escrituras.single['cuerpo']['monto'], '100.05');
+    expect(escrituras.single['cuerpo']['cuenta_destino_id'], 'c2');
+  });
 
   for (final moneda in ['USD', 'EUR', 'COP']) {
     testWidgets('cuenta $moneda sin cambios no reescribe saldo ni moneda',

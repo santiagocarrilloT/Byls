@@ -10,7 +10,6 @@ import 'package:byls_app/models/transacciones_model.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 class TransaccionEdit extends StatefulWidget {
@@ -254,12 +253,10 @@ class _TransaccionEditState extends State<TransaccionEdit> {
               TextField(
                 style: const TextStyle(color: Colors.white),
                 controller: _cantidadController,
-                keyboardType: TextInputType.number,
-                inputFormatters: <TextInputFormatter>[
-                  FilteringTextInputFormatter.digitsOnly,
-                ],
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: 'Valor',
+                  helperText: ImporteFormulario.ayuda,
                   labelStyle: const TextStyle(color: Colors.white),
                   prefixIcon:
                       const Icon(Icons.attach_money, color: Color(0xFF00BFA5)),

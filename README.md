@@ -99,21 +99,61 @@ aleatorio en loopback; verifica identidad del proceso, base vacía y URI, restri
 las conexiones y limpia exclusivamente su contenedor. La suite rechaza iniciarse
 sin esas guardas. No basta con incluir `test` en el nombre de la base.
 
-En este sandbox la instalación npm se verificó con `--offline --ignore-scripts`.
-El único lifecycle instalado omitido es el aviso de compatibilidad de `protobufjs`,
-transitivo de Firebase opcional; no compila binarios ni afecta el proveedor Mongo.
+La instalación npm se verificó desde el lockfile en un directorio vacío con
+`npm ci --offline --no-audit --no-fund`, usando la caché disponible. La política
+de npm omitió el único lifecycle de `protobufjs`, transitivo de Firebase opcional;
+no compila binarios ni afecta el proveedor Mongo. La instalación normal del equipo
+puede usar la red con el comando de instalación indicado arriba.
 
 ## Compilar
 
 ```bash
-# Demostración local; no equivale a distribución comercial firmada:
-flutter build apk --debug
-flutter build web --debug --dart-define=API_URL=http://localhost:3000/api
-# Release requiere un backend HTTPS real configurado por el equipo:
-# flutter build apk --release --dart-define=API_URL=<URL_HTTPS_DEL_EQUIPO>
+# Artefacto release para la demostración HTTPS local de abajo:
+flutter build web --release --no-web-resources-cdn --dart-define=API_URL=https://localhost:8443/api
+# Para otro despliegue, recompilar con su API_URL HTTPS real.
 ```
 
-APK debug esperado: `build/app/outputs/flutter-apk/app-debug.apk`; web: `build/web/`.
-No se declara una compilación de entrega hasta que exista el artefacto. Si faltan
-herramientas descargables o acceso Docker/sockets, ejecutar estas validaciones en
-la terminal normal. Esta estabilización no certifica preparación comercial.
+Artefacto web: `build/web/` (ignorado por Git). `API_URL` se fija al compilar;
+servir un release sin esa variable o apuntarlo a HTTP no permite usar la API.
+`--no-web-resources-cdn` incluye CanvasKit local para esta demostración.
+Android no está verificado: falta el SDK; no se requiere APK para esta entrega.
+
+## Demostración web local con HTTPS
+
+Requisitos adicionales: Docker local accesible sin sudo y OpenSSL. Desde la raíz,
+después de instalar dependencias y compilar el release anterior:
+
+```bash
+node tool/demo-local.cjs
+# Abrir https://localhost:8443
+```
+
+El comando inicia, en orden, MongoDB 8.0 desechable con replica set y tmpfs,
+comprueba identidad del proceso y base vacía, inicializa índices/validadores y
+sirve la API Express y `build/web/` bajo el mismo origen HTTPS en loopback.
+No necesita otro `npm start` ni servidor de frontend; no utiliza `backend/.env`.
+Frontend y API comparten origen, por lo que no requieren excepciones CORS ni un
+proxy que simule HTTPS. El middleware mantiene `NODE_ENV=production` y recibe TLS
+real. `10.0.2.2` no interviene en la web.
+
+El certificado es autofirmado, temporal y solo para localhost. Aceptar su aviso
+en el navegador **solo para esta demostración local**, o confiar en el certificado
+`cert.pem` cuya ruta imprime el comando. No desactivar la validación TLS global.
+El puerto 8443 debe estar libre. Los recursos y la API usan ese mismo certificado.
+
+Variables que el ejecutor fija sin heredar servicios externos:
+`MONGODB_URI` (puerto Docker aleatorio en 127.0.0.1), `MONGODB_DB` (nombre exclusivo),
+`JWT_SECRET` (aleatorio, solo en memoria), `AUTH_PROVIDER=mongo`,
+`NODE_ENV=production`, `REDIS_URL=` y `SCHEDULER=off`,
+`MONEDA_BASE_DEFECTO=COP`, `TZ=America/Bogota`, `SCHEDULER_TZ=America/Bogota` y
+`FRANKFURTER_API_URL=http://127.0.0.1:1/v2` (sin servicio de cotizaciones).
+Usar dos cuentas COP y datos inventados; no se necesitan tasas ni servicios reales.
+
+Registrar un correo de demostración (por ejemplo `demo@example.invalid`) y una
+contraseña nueva de al menos seis caracteres. Crear cuentas, ingreso, gasto y
+transferencia; editar/eliminar un movimiento, consultar presupuesto y reportes.
+Cerrar sesión y volver a entrar conserva los datos durante la ejecución.
+**Ctrl+C elimina exclusivamente el contenedor creado; los datos de demo son
+efímeros y no se conservan al detener MongoDB.** El ejecutor no llama `dropDatabase()`.
+Las pruebas destructivas siguen ejecutándose exclusivamente mediante
+`byls-integration-v2.sh`, nunca contra este servidor de demostración.
