@@ -23,6 +23,9 @@ colaborativo `0a103db`.
 MongoDB 8.0 exclusivo de demostración, replica set, tmpfs, puerto aleatorio en
 loopback; identidad del proceso comprobada antes de inicializar la base vacía.
 Sin Atlas, Redis, scheduler ni cotizaciones externas. Datos inventados, cuentas COP.
+El cierre se volvió a ejecutar después de ajustar la espera de retirada de Docker
+`--rm`: ambos contenedores de demostración quedaron retirados y la comprobación
+finalizó correctamente. El navegador temporal también quedó cerrado.
 
 **API real:** 32 peticiones `fetch` desde Chromium contra el servidor HTTPS.
 Registro y login, dos cuentas, ingreso, gasto, transferencia, edición y borrado,

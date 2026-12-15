@@ -23,7 +23,14 @@ async function stop() {
   if (database) await database.close();
   if (cid) {
     docker('stop', cid);
-    assert.equal(docker('ps', '-aq', '--no-trunc', '--filter', `id=${cid}`), '', 'Contenedor sin retirar');
+    // Docker puede devolver stop antes de completar la retirada de --rm.
+    let remaining;
+    for (let i = 0; i < 30; i++) {
+      remaining = docker('ps', '-aq', '--no-trunc', '--filter', `id=${cid}`);
+      if (!remaining) break;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    assert.equal(remaining, '', 'Contenedor sin retirar');
     cid = undefined;
   }
   console.log(`Demostración detenida. Evidencias locales: ${run}`);
@@ -100,7 +107,7 @@ async function main() {
   app.use(express.static(path.join(repo, 'build/web'), { maxAge: 0 }));
   server = https.createServer({ key: fs.readFileSync(path.join(run, 'key.pem')), cert: fs.readFileSync(path.join(run, 'cert.pem')) }, app);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(8443, '127.0.0.1', resolve); });
-  fs.writeFileSync(path.join(run, 'ready.json'), JSON.stringify({ url: 'https://localhost:8443', cid, database: process.env.MONGODB_DB, processId: identity }));
+  fs.writeFileSync(path.join(run, 'ready.json'), JSON.stringify({ url: 'https://localhost:8443', pid: process.pid, cid, database: process.env.MONGODB_DB, processId: identity }));
   console.log(`LISTO: https://localhost:8443 — API /api, NODE_ENV=production, TLS real, datos exclusivos COP.`);
   console.log(`Certificado local autofirmado: ${run}/cert.pem. Aceptarlo solo para localhost en esta demostración.`);
   console.log(`Sin cotizaciones externas, Redis ni scheduler. Ctrl+C detiene y elimina el MongoDB efímero. Evidencias: ${run}`);
